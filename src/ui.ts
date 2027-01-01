@@ -43,12 +43,16 @@ export class UIController {
   private engine: GameEngine;
   private renderer: NetworkRenderer;
   private sound: SoundFX;
+  private canvas: HTMLCanvasElement;
   public interaction: RenderInteractionState = {
     placingType: null,
     selectedTowerId: null,
     hoverWorldPos: null,
+    shiftHeld: false,
   };
   private activeTab: TabName = 'contracts';
+  private tickerDismissed = false;
+  private lastTickerText = '';
   private lastPanelSync = 0;
   private lastDockSignature = '';
   private lastInspectorSignature = '';
@@ -72,6 +76,12 @@ export class UIController {
   private elBossSub = byId<HTMLElement>('boss-subtitle');
   private elBossTimer = byId<HTMLElement>('boss-timer');
   private elBossReward = byId<HTMLElement>('boss-reward');
+  private elModePill = byId<HTMLElement>('mode-pill');
+  private elModePillText = byId<HTMLElement>('mode-pill-text');
+  private btnCancelDeploy = byId<HTMLButtonElement>('btn-cancel-deploy');
+  private elStatusTicker = byId<HTMLElement>('status-ticker');
+  private elStatusTickerText = byId<HTMLElement>('status-ticker-text');
+  private btnDismissTicker = byId<HTMLButtonElement>('btn-dismiss-ticker');
   private elTowerDock = byId<HTMLElement>('tower-dock');
   private elInspector = byId<HTMLElement>('tower-inspector');
   private elTooltip = byId<HTMLElement>('tower-tooltip');
@@ -92,6 +102,7 @@ export class UIController {
     this.engine = engine;
     this.renderer = renderer;
     this.sound = sound;
+    this.canvas = canvas;
 
     this.bindCanvasEvents(canvas);
     this.bindTopbarControls();
@@ -99,7 +110,9 @@ export class UIController {
     this.bindKeyboard();
     this.renderTowerDock(true);
     this.renderActivePanel(true);
+    this.syncModePill();
     this.syncButtons();
+    this.syncStatusTicker();
   }
 
   public showToast(message: string, tone: 'info' | 'success' | 'warn' | 'danger' = 'info'): void {
@@ -151,9 +164,68 @@ export class UIController {
     this.elTooltip.hidden = true;
   }
 
+  private syncModePill(): void {
+    const type = this.interaction.placingType;
+    if (!type) {
+      this.elModePill.classList.remove('mode-deploy');
+      this.elModePill.classList.add('mode-zap');
+      this.elModePill.style.borderColor = '';
+      this.elModePillText.textContent = '⚡ ZAP MODE — Click red threats';
+      this.btnCancelDeploy.hidden = true;
+      this.canvas.style.cursor = 'crosshair';
+      return;
+    }
+
+    const def = TOWER_DEFS[type];
+    this.elModePill.classList.remove('mode-zap');
+    this.elModePill.classList.add('mode-deploy');
+    this.elModePill.style.borderColor = def.color;
+    this.elModePillText.textContent = `🛡 DEPLOYING ${def.shortName.toUpperCase()} — Click lane (Shift to multi-place, Esc to cancel)`;
+    this.btnCancelDeploy.hidden = false;
+    this.canvas.style.cursor = 'cell';
+  }
+
+  private syncStatusTicker(): void {
+    if (this.tickerDismissed || this.interaction.selectedTowerId !== null) {
+      this.elStatusTicker.hidden = true;
+      return;
+    }
+    this.elStatusTicker.hidden = false;
+    const state = this.engine.state;
+    let tip =
+      'Click red threats to zap for instant bounty cash · Press 1–5 to deploy defenses (hold Shift to multi-place).';
+    if (state.towers.length === 0 && state.cash >= TOWER_DEFS.firewall.cost) {
+      tip =
+        'TIP: Press [1] to deploy a Packet Filter Firewall near the fiber lanes — returns to Zap Mode automatically after placing.';
+    } else if (state.towers.length > 0 && state.activeContracts.length === 1) {
+      const check = canSignContract(state, 'fintech_startup');
+      tip = check.ok
+        ? 'READY: Click the glowing NovaPay FinTech bay on the right (or Contracts tab) to open a 3rd fiber lane!'
+        : 'TIP: Save $650 to sign NovaPay FinTech, or hire a Junior SOC Analyst in the Staff tab to auto-zap threats.';
+    } else if (state.activeContracts.length >= 2 && state.unlockedTech.length === 0) {
+      tip =
+        'TIP: Hover any tower to inspect its range ring · Spend IOC Intel in R&D Tech to unlock Zero-Day Signatures.';
+    }
+
+    if (tip !== this.lastTickerText) {
+      this.lastTickerText = tip;
+      this.elStatusTickerText.textContent = tip;
+    }
+  }
+
   private bindCanvasEvents(canvas: HTMLCanvasElement): void {
     canvas.addEventListener('pointermove', (e) => {
-      this.interaction.hoverWorldPos = this.renderer.clientToWorld(e.clientX, e.clientY);
+      const worldPos = this.renderer.clientToWorld(e.clientX, e.clientY);
+      this.interaction.hoverWorldPos = worldPos;
+      this.interaction.shiftHeld = e.shiftKey;
+
+      if (this.interaction.placingType) {
+        canvas.style.cursor = 'cell';
+      } else {
+        const hoveredTower = this.renderer.findHoveredTower(worldPos, this.engine.state.towers);
+        const hoveredBay = this.renderer.findLockedBayAt(worldPos, this.engine.state);
+        canvas.style.cursor = hoveredTower || hoveredBay ? 'pointer' : 'crosshair';
+      }
     });
 
     canvas.addEventListener('pointerleave', () => {
@@ -164,6 +236,8 @@ export class UIController {
       e.preventDefault();
       this.interaction.placingType = null;
       this.interaction.selectedTowerId = null;
+      this.syncModePill();
+      this.syncStatusTicker();
       this.renderTowerDock(true);
       this.renderInspector(true);
     });
@@ -171,18 +245,23 @@ export class UIController {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       const worldPos = this.renderer.clientToWorld(e.clientX, e.clientY);
+      this.interaction.shiftHeld = e.shiftKey;
 
       if (this.interaction.placingType) {
-        const res = this.engine.placeTower(this.interaction.placingType, worldPos);
+        const placing = this.interaction.placingType;
+        const res = this.engine.placeTower(placing, worldPos);
         if (res.ok && res.tower) {
           this.interaction.selectedTowerId = res.tower.id;
+          // Auto-return to Zap/Select mode by default; hold Shift for multi-placement!
           const nextCost = getTowerCost(
-            this.interaction.placingType,
-            this.engine.state.towers.filter((t) => t.type === this.interaction.placingType).length
+            placing,
+            this.engine.state.towers.filter((t) => t.type === placing).length
           );
-          if (this.engine.state.cash < nextCost) {
+          if (!e.shiftKey || this.engine.state.cash < nextCost) {
             this.interaction.placingType = null;
           }
+          this.syncModePill();
+          this.syncStatusTicker();
           this.renderTowerDock(true);
           this.renderInspector(true);
           this.renderActivePanel(true);
@@ -193,17 +272,31 @@ export class UIController {
       }
 
       // Check if clicking an existing tower to inspect/upgrade
-      const clickedTower = this.engine.state.towers.find(
-        (t) => Math.hypot(t.pos.x - worldPos.x, t.pos.y - worldPos.y) <= 22
-      );
+      const clickedTower = this.renderer.findHoveredTower(worldPos, this.engine.state.towers);
       if (clickedTower) {
         this.interaction.selectedTowerId = clickedTower.id;
+        this.syncStatusTicker();
         this.renderInspector(true);
+        return;
+      }
+
+      // Check if clicking a locked expansion bay on the right
+      const clickedBay = this.renderer.findLockedBayAt(worldPos, this.engine.state);
+      if (clickedBay) {
+        const check = canSignContract(this.engine.state, clickedBay);
+        if (check.ok) {
+          this.engine.signContract(clickedBay);
+          this.renderActivePanel(true);
+          this.syncStatusTicker();
+        } else {
+          this.openMarketModal();
+        }
         return;
       }
 
       // Otherwise: manual zap!
       this.interaction.selectedTowerId = null;
+      this.syncStatusTicker();
       this.renderInspector(true);
       this.engine.manualZapAt(worldPos);
     });
@@ -239,6 +332,17 @@ export class UIController {
       );
     });
 
+    this.btnCancelDeploy.addEventListener('click', () => {
+      this.interaction.placingType = null;
+      this.syncModePill();
+      this.renderTowerDock(true);
+    });
+
+    this.btnDismissTicker.addEventListener('click', () => {
+      this.tickerDismissed = true;
+      this.syncStatusTicker();
+    });
+
     this.btnReset.addEventListener('click', () => {
       const confirmed = window.confirm('Reset all progress and start a fresh Garage MSP?');
       if (!confirmed) return;
@@ -246,6 +350,9 @@ export class UIController {
       this.engine.resetGame();
       this.interaction.placingType = null;
       this.interaction.selectedTowerId = null;
+      this.tickerDismissed = false;
+      this.syncModePill();
+      this.syncStatusTicker();
       this.renderTowerDock(true);
       this.renderInspector(true);
       this.renderActivePanel(true);
@@ -272,7 +379,20 @@ export class UIController {
   }
 
   private bindKeyboard(): void {
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Shift') {
+        this.interaction.shiftHeld = false;
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      this.interaction.shiftHeld = false;
+    });
+
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'Shift') {
+        this.interaction.shiftHeld = true;
+      }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const key = e.key.toLowerCase();
 
@@ -290,6 +410,8 @@ export class UIController {
         }
         this.interaction.placingType = null;
         this.interaction.selectedTowerId = null;
+        this.syncModePill();
+        this.syncStatusTicker();
         this.renderTowerDock(true);
         this.renderInspector(true);
         return;
@@ -327,6 +449,8 @@ export class UIController {
       this.interaction.placingType = type;
       this.interaction.selectedTowerId = null;
     }
+    this.syncModePill();
+    this.syncStatusTicker();
     this.renderTowerDock(true);
     this.renderInspector(true);
   }
@@ -334,9 +458,13 @@ export class UIController {
   public syncButtons(): void {
     this.btnSpeed.textContent = `${this.engine.state.speedMultiplier}x`;
     this.btnSpeed.classList.toggle('btn-active', this.engine.state.speedMultiplier === 2);
-    this.btnPause.textContent = this.engine.state.paused ? 'Resume' : 'Pause';
+    this.btnPause.textContent = this.engine.state.paused ? '▶' : '⏸';
+    this.btnPause.title = this.engine.state.paused ? 'Resume simulation (Space)' : 'Pause simulation (Space)';
+    this.btnPause.setAttribute('aria-label', this.engine.state.paused ? 'Resume simulation' : 'Pause simulation');
     this.btnPause.classList.toggle('btn-active', this.engine.state.paused);
-    this.btnMute.textContent = this.sound.isMuted() ? 'Audio: OFF' : 'Audio: ON';
+    this.btnMute.textContent = this.sound.isMuted() ? '🔇' : '🔊';
+    this.btnMute.title = this.sound.isMuted() ? 'Unmute Audio (M)' : 'Mute Audio (M)';
+    this.btnMute.setAttribute('aria-label', this.sound.isMuted() ? 'Unmute audio' : 'Mute audio');
     this.btnMute.classList.toggle('btn-muted', this.sound.isMuted());
   }
 
@@ -357,14 +485,14 @@ export class UIController {
     this.elValuation.textContent = `$${formatMoney(valuation)}`;
     this.elIpoPct.textContent = `${ipoPct}%`;
     this.elIpoFill.style.width = `${ipoPct}%`;
-    this.elTierBadge.textContent = tier.name;
+    this.elTierBadge.textContent = tier.name.replace(/^Tier\s+(\d+):/, 'T$1:');
     this.elTierBadge.style.borderColor = tier.badgeColor;
     this.elTierBadge.style.color = tier.badgeColor;
     this.elWave.textContent = `W${state.wave}`;
 
     if (state.comboCount >= 2) {
       this.elCombo.hidden = false;
-      this.elCombo.textContent = `ZAP COMBO x${state.comboCount}`;
+      this.elCombo.textContent = `⚡x${state.comboCount}`;
     } else {
       this.elCombo.hidden = true;
     }
@@ -383,6 +511,7 @@ export class UIController {
 
     if (nowMs - this.lastPanelSync >= 220) {
       this.lastPanelSync = nowMs;
+      this.syncStatusTicker();
       this.renderTowerDock(false);
       this.renderInspector(false);
       this.renderActivePanel(false);
@@ -492,6 +621,7 @@ export class UIController {
     this.elInspector.querySelector('#btn-sell-tower')?.addEventListener('click', () => {
       this.engine.sellTower(tower.id);
       this.interaction.selectedTowerId = null;
+      this.syncStatusTicker();
       this.renderInspector(true);
       this.renderTowerDock(true);
     });
@@ -753,6 +883,8 @@ export class UIController {
       if (!res.ok && res.reason) this.showToast(res.reason, 'warn');
       this.interaction.placingType = null;
       this.interaction.selectedTowerId = null;
+      this.syncModePill();
+      this.syncStatusTicker();
       this.renderTowerDock(true);
       this.renderInspector(true);
       this.renderActivePanel(true);

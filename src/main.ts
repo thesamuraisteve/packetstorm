@@ -28,8 +28,6 @@ function boot(): void {
 
   if (saved) {
     ui.showToast('Restored saved SOC operations.', 'info');
-  } else {
-    ui.showToast('Garage MSP online! Click red threats to zap or press 1-5 to deploy defenses.', 'info');
   }
 
   const onResize = (): void => renderer.resize();

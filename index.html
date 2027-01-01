@@ -15,10 +15,12 @@
       <header class="topbar">
         <div class="brand-group">
           <div class="brand-logo">⚡ packetstorm</div>
-          <span id="hud-tier" class="tier-badge">Tier 1: Garage MSP</span>
+          <span id="hud-tier" class="tier-badge">T1: Garage MSP</span>
           <span id="hud-wave" class="wave-badge">W1</span>
-          <span id="hud-combo" class="combo-badge" hidden>ZAP COMBO x2</span>
+          <span id="hud-combo" class="combo-badge" hidden>x2</span>
         </div>
+
+        <div class="topbar-divider" aria-hidden="true"></div>
 
         <div class="telemetry-bar">
           <div class="metric">
@@ -34,15 +36,15 @@
             <span id="hud-intel" class="metric-val val-purple">0 IOC</span>
           </div>
           <div class="metric">
-            <span class="metric-label">SLA UPTIME</span>
+            <span class="metric-label">SLA</span>
             <span id="hud-sla" class="metric-val">100.0%</span>
           </div>
           <div class="metric">
-            <span class="metric-label">REPUTATION</span>
+            <span class="metric-label">REP</span>
             <span id="hud-rep" class="metric-val">68%</span>
           </div>
           <div class="metric metric-ipo">
-            <span class="metric-label">VALUATION / IPO</span>
+            <span class="metric-label">VAL / IPO</span>
             <div class="ipo-mini-row">
               <span id="hud-valuation" class="metric-val val-gold">$2,200</span>
               <span id="hud-ipo-pct" class="ipo-mini-pct">1%</span>
@@ -53,18 +55,28 @@
           </div>
         </div>
 
+        <div class="topbar-divider" aria-hidden="true"></div>
+
         <div class="controls-bar">
           <button id="btn-market" class="ctrl-btn ctrl-cyan" title="Open Client Contract Market (C)">
             Clients
           </button>
-          <button id="btn-crisis" class="ctrl-btn ctrl-warn" title="Trigger a Boss Crisis wave for massive bounty cash">
-            Storm!
+          <button id="btn-crisis" class="ctrl-btn ctrl-warn" title="Trigger a Boss Crisis storm for massive bounty cash">
+            ⚡ Storm
           </button>
-          <button id="btn-speed" class="ctrl-btn" title="Toggle 1x / 2x speed (F)">1x</button>
-          <button id="btn-pause" class="ctrl-btn" title="Pause / Resume (Space)">Pause</button>
-          <button id="btn-mute" class="ctrl-btn" title="Toggle Web Audio SFX (M)">Audio: ON</button>
-          <button id="btn-save" class="ctrl-btn" title="Save game to localStorage">Save</button>
-          <button id="btn-reset" class="ctrl-btn ctrl-danger" title="Reset all progress">Reset</button>
+          <button id="btn-speed" class="ctrl-btn ctrl-mono" title="Toggle 1x / 2x speed (F)">1x</button>
+          <button id="btn-pause" class="ctrl-btn ctrl-icon" title="Pause / Resume (Space)" aria-label="Pause simulation">
+            ⏸
+          </button>
+          <button id="btn-mute" class="ctrl-btn ctrl-icon" title="Toggle Web Audio SFX (M)" aria-label="Toggle audio">
+            🔊
+          </button>
+          <button id="btn-save" class="ctrl-btn ctrl-icon" title="Save game to browser storage" aria-label="Save game">
+            💾
+          </button>
+          <button id="btn-reset" class="ctrl-btn ctrl-icon ctrl-danger" title="Reset all progress" aria-label="Reset progress">
+            ↺
+          </button>
         </div>
       </header>
 
@@ -84,6 +96,22 @@
         <section class="stage-column">
           <div class="canvas-wrap">
             <canvas id="network-canvas"></canvas>
+
+            <div id="mode-pill" class="mode-pill mode-zap" role="status" aria-live="polite">
+              <span id="mode-pill-text">⚡ ZAP MODE — Click red threats</span>
+              <button id="btn-cancel-deploy" class="mode-cancel-btn" hidden>Esc</button>
+            </div>
+
+            <div id="status-ticker" class="status-ticker">
+              <span class="ticker-dot"></span>
+              <span id="status-ticker-text" class="ticker-text">
+                Click red threats to zap for instant bounty cash · Press 1–5 to deploy turrets (Shift to multi-place)
+              </span>
+              <button id="btn-dismiss-ticker" class="ticker-close" title="Dismiss tip" aria-label="Dismiss tip">
+                ×
+              </button>
+            </div>
+
             <div id="tower-inspector" class="tower-inspector" hidden></div>
             <div id="tower-tooltip" class="tower-tooltip" hidden></div>
             <div id="toast-container" class="toast-container"></div>
@@ -92,7 +120,7 @@
           <footer class="arsenal-bar">
             <div class="arsenal-label">
               <strong>DEFENSE INFRASTRUCTURE</strong>
-              <span>Keys 1–5 Select · Space Pause · F Speed · M Audio · C Clients · Esc Cancel</span>
+              <span>1–5 Deploy · Shift+Click Multi-Place · Esc Cancel · Space Pause · F Speed · C Clients</span>
             </div>
             <div id="tower-dock" class="tower-dock"></div>
           </footer>

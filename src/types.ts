@@ -58,6 +58,14 @@ export interface TowerDefinition {
   roleTag: string;
 }
 
+export interface SecondaryLaneDefinition {
+  ingressId: string;
+  hubPos: Vec2;
+  hubLabel: string;
+  serverPos: Vec2;
+  serverLabel: string;
+}
+
 export interface ContractDefinition {
   id: ContractId;
   name: string;
@@ -72,6 +80,7 @@ export interface ContractDefinition {
   nodePos: Vec2;
   ingressIds: string[];
   hubPos: Vec2;
+  secondaryLane?: SecondaryLaneDefinition;
   color: string;
   description: string;
 }
@@ -165,6 +174,7 @@ export interface Packet {
   divertTimer: number;
   isBoss: boolean;
   hitFlash: number;
+  trail: Vec2[];
 }
 
 export interface Tower {
@@ -189,6 +199,7 @@ export interface BeamEffect {
   maxTtl: number;
   kind: 'laser' | 'aoe' | 'shield' | 'zap' | 'honeypot';
   radius?: number;
+  seed?: number;
 }
 
 export interface Particle {
