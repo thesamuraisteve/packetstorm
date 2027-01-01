@@ -1,0 +1,34 @@
+{
+  "name": "packetstorm",
+  "version": "1.0.0",
+  "description": "Cyber-Defense Startup Tycoon & Real-Time Network Defense Arcade Game",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "cybersecurity",
+    "tower-defense",
+    "tycoon",
+    "game",
+    "canvas",
+    "typescript",
+    "soc",
+    "idle-game"
+  ],
+  "author": "thesamuraisteve",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thesamuraisteve/packetstorm.git"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

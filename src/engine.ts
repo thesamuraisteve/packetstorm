@@ -1,0 +1,1255 @@
+import {
+  CONTRACT_DEFS,
+  CONTRACT_ORDER,
+  INGRESS_NODES,
+  MIN_NODE_SPACING,
+  MIN_TOWER_SPACING,
+  PLAYFIELD_BOUNDS,
+  STAFF_DEFS,
+  STARTING_CASH,
+  TECH_DEFS,
+  THREAT_DEFS,
+  TOWER_DEFS,
+} from './config';
+import {
+  calculateValuation,
+  canSignContract,
+  canUnlockTech,
+  estimateIncomePerSec,
+  formatMoney,
+  getComboMultiplier,
+  getCompanyTier,
+  getEffectiveTowerStats,
+  getIpoThreshold,
+  getManualZapDamage,
+  getNextPrestigeMultiplier,
+  getPassiveRetainerPerSec,
+  getRegionExpansionCost,
+  getRevenueMultiplier,
+  getStaffCost,
+  getTowerCost,
+  getTowerSellValue,
+  getTowerUpgradeCost,
+  hasTech,
+} from './economy';
+import type {
+  AudioEventType,
+  ContractId,
+  GameState,
+  NetworkLink,
+  NetworkNode,
+  Packet,
+  PacketKind,
+  SavePayloadV2,
+  StaffRole,
+  TechId,
+  Tower,
+  TowerType,
+  Vec2,
+} from './types';
+import {
+  createBossEvent,
+  getScaledThreatStats,
+  getWaveSpawnProfile,
+  pickThreatKind,
+} from './waves';
+
+export interface EngineCallbacks {
+  onAudio?: (event: AudioEventType) => void;
+  onToast?: (message: string, tone?: 'info' | 'success' | 'warn' | 'danger') => void;
+}
+
+const MAX_PARTICLES = 180;
+const MAX_FLOATING_TEXTS = 48;
+const MAX_BEAMS = 48;
+const WAVE_DURATION = 30; // seconds per wave
+
+function dist(a: Vec2, b: Vec2): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return Math.hypot(dx, dy);
+}
+
+export function createInitialState(prestigeCount = 0, prestigeMultiplier = 1): GameState {
+  const state: GameState = {
+    cash: STARTING_CASH,
+    intelPoints: 0,
+    reputation: 68,
+    slaUptime: 100,
+    wave: 1,
+    waveTimer: 0,
+    bossCooldown: 75,
+    comboCount: 0,
+    comboTimer: 0,
+    speedMultiplier: 1,
+    paused: false,
+    prestigeCount,
+    prestigeMultiplier,
+    regionsUnlocked: 1,
+    activeContracts: ['local_cafe'],
+    towers: [],
+    staff: {
+      soc_analyst: 0,
+      incident_responder: 0,
+      sales_engineer: 0,
+      threat_researcher: 0,
+    },
+    unlockedTech: [],
+    nodes: [],
+    links: [],
+    packets: [],
+    beams: [],
+    particles: [],
+    floatingTexts: [],
+    bossEvent: null,
+    stats: {
+      totalCashEarned: 0,
+      threatsBlocked: 0,
+      manualZaps: 0,
+      packetsDelivered: 0,
+      breaches: 0,
+      bossesSurvived: 0,
+      peakIncomePerSec: 0,
+      elapsedSeconds: 0,
+    },
+    nextEntityId: 1,
+  };
+
+  rebuildNetworkTopology(state);
+  return state;
+}
+
+export function rebuildNetworkTopology(state: GameState): void {
+  const prevShields = new Map<string, number>();
+  for (const node of state.nodes) {
+    if (node.kind === 'server') {
+      prevShields.set(node.id, node.shield);
+    }
+  }
+
+  const nodes: NetworkNode[] = [];
+  const links: NetworkLink[] = [];
+  const shieldMult = hasTech(state, 'multi_region_failover') ? 1.5 : 1.0;
+
+  const activeIngressIds = new Set<string>();
+  for (const cid of state.activeContracts) {
+    for (const ingId of CONTRACT_DEFS[cid].ingressIds) {
+      activeIngressIds.add(ingId);
+    }
+  }
+
+  for (const ing of INGRESS_NODES) {
+    nodes.push({
+      id: ing.id,
+      kind: 'ingress',
+      label: ing.label,
+      pos: { ...ing.pos },
+      shield: 0,
+      maxShield: 0,
+      hitFlash: 0,
+      active: activeIngressIds.has(ing.id),
+      color: '#38bdf8',
+    });
+  }
+
+  for (const cid of CONTRACT_ORDER) {
+    const def = CONTRACT_DEFS[cid];
+    const isActive = state.activeContracts.includes(cid);
+    const hubId = `hub-${cid}`;
+    const serverId = `srv-${cid}`;
+    const maxShield = Math.round(def.maxShield * shieldMult);
+    const prevShield = prevShields.get(serverId);
+
+    nodes.push({
+      id: hubId,
+      kind: 'hub',
+      label: `RTR-${def.id.slice(0, 3).toUpperCase()}`,
+      pos: { ...def.hubPos },
+      contractId: cid,
+      shield: 0,
+      maxShield: 0,
+      hitFlash: 0,
+      active: isActive,
+      color: def.color,
+    });
+
+    nodes.push({
+      id: serverId,
+      kind: 'server',
+      label: def.name,
+      pos: { ...def.nodePos },
+      contractId: cid,
+      shield: prevShield !== undefined ? Math.min(maxShield, prevShield) : maxShield,
+      maxShield,
+      hitFlash: 0,
+      active: isActive,
+      color: def.color,
+    });
+
+    for (const ingId of def.ingressIds) {
+      links.push({
+        id: `lnk-${ingId}-${hubId}`,
+        fromId: ingId,
+        toId: hubId,
+        contractId: cid,
+        active: isActive,
+        pulseOffset: (links.length * 0.23) % 1,
+      });
+    }
+
+    links.push({
+      id: `lnk-${hubId}-${serverId}`,
+      fromId: hubId,
+      toId: serverId,
+      contractId: cid,
+      active: isActive,
+      pulseOffset: (links.length * 0.37) % 1,
+    });
+  }
+
+  state.nodes = nodes;
+  state.links = links;
+}
+
+export class GameEngine {
+  public state: GameState;
+  private callbacks: EngineCallbacks;
+  private legitSpawnAccum = 1.1;
+  private threatSpawnAccum = 1.6;
+  private socZapAccum = 0;
+  private bossHeavySpawnAccum = 0;
+  private rng: () => number;
+
+  constructor(callbacks: EngineCallbacks = {}, rng: () => number = Math.random) {
+    this.callbacks = callbacks;
+    this.rng = rng;
+    this.state = createInitialState();
+    this.seedOpeningTraffic();
+  }
+
+  private seedOpeningTraffic(): void {
+    // Give immediate visual life on frame 1 so the network feels alive immediately
+    this.spawnLegitPacket('local_cafe');
+  }
+
+  public loadSave(payload: SavePayloadV2): void {
+    const fresh = createInitialState(payload.prestigeCount, payload.prestigeMultiplier);
+    fresh.cash = payload.cash;
+    fresh.intelPoints = payload.intelPoints;
+    fresh.reputation = payload.reputation;
+    fresh.slaUptime = payload.slaUptime;
+    fresh.wave = payload.wave;
+    fresh.waveTimer = payload.waveTimer;
+    fresh.bossCooldown = payload.bossCooldown;
+    fresh.regionsUnlocked = payload.regionsUnlocked;
+    fresh.activeContracts = [...payload.activeContracts];
+    fresh.staff = { ...payload.staff };
+    fresh.unlockedTech = [...payload.unlockedTech];
+    fresh.stats = { ...payload.stats };
+
+    let maxId = 1;
+    fresh.towers = payload.towers.map((t) => {
+      maxId = Math.max(maxId, t.id + 1);
+      return {
+        id: t.id,
+        type: t.type,
+        pos: { ...t.pos },
+        level: t.level,
+        cooldown: 0,
+        totalDamage: t.totalDamage,
+        kills: t.kills,
+        cashGenerated: t.cashGenerated,
+        angle: 0,
+        pulsePhase: this.rng() * Math.PI * 2,
+      };
+    });
+    fresh.nextEntityId = maxId;
+    rebuildNetworkTopology(fresh);
+    this.state = fresh;
+  }
+
+  public resetGame(): void {
+    this.state = createInitialState(0, 1);
+    this.legitSpawnAccum = 1.1;
+    this.threatSpawnAccum = 1.6;
+    this.socZapAccum = 0;
+    this.bossHeavySpawnAccum = 0;
+    this.seedOpeningTraffic();
+  }
+
+  public togglePause(): boolean {
+    this.state.paused = !this.state.paused;
+    return this.state.paused;
+  }
+
+  public toggleSpeed(): 1 | 2 {
+    this.state.speedMultiplier = this.state.speedMultiplier === 1 ? 2 : 1;
+    return this.state.speedMultiplier;
+  }
+
+  public setSpeed(speed: 1 | 2): void {
+    this.state.speedMultiplier = speed;
+  }
+
+  public canPlaceTowerAt(pos: Vec2): { valid: boolean; reason?: string } {
+    if (
+      pos.x < PLAYFIELD_BOUNDS.minX ||
+      pos.x > PLAYFIELD_BOUNDS.maxX ||
+      pos.y < PLAYFIELD_BOUNDS.minY ||
+      pos.y > PLAYFIELD_BOUNDS.maxY
+    ) {
+      return { valid: false, reason: 'Outside deployment zone' };
+    }
+
+    for (const node of this.state.nodes) {
+      if (!node.active) continue;
+      if (dist(pos, node.pos) < MIN_NODE_SPACING) {
+        return { valid: false, reason: 'Too close to network node' };
+      }
+    }
+
+    for (const tower of this.state.towers) {
+      if (dist(pos, tower.pos) < MIN_TOWER_SPACING) {
+        return { valid: false, reason: 'Too close to another defense unit' };
+      }
+    }
+
+    return { valid: true };
+  }
+
+  public placeTower(type: TowerType, pos: Vec2): { ok: boolean; tower?: Tower; reason?: string } {
+    const placement = this.canPlaceTowerAt(pos);
+    if (!placement.valid) {
+      return { ok: false, reason: placement.reason };
+    }
+    const existingCount = this.state.towers.filter((t) => t.type === type).length;
+    const cost = getTowerCost(type, existingCount);
+    if (this.state.cash < cost) {
+      return { ok: false, reason: `Need $${formatMoney(cost)}` };
+    }
+
+    this.state.cash -= cost;
+    const tower: Tower = {
+      id: this.state.nextEntityId++,
+      type,
+      pos: { x: Math.round(pos.x), y: Math.round(pos.y) },
+      level: 1,
+      cooldown: 0,
+      totalDamage: 0,
+      kills: 0,
+      cashGenerated: 0,
+      angle: 0,
+      pulsePhase: 0,
+    };
+    this.state.towers.push(tower);
+    this.spawnParticles(tower.pos, TOWER_DEFS[type].color, 12);
+    this.spawnFloatingText(tower.pos, `DEPLOYED ${TOWER_DEFS[type].shortName.toUpperCase()}`, TOWER_DEFS[type].color, 1.0);
+    this.callbacks.onAudio?.('deploy');
+    return { ok: true, tower };
+  }
+
+  public upgradeTower(towerId: number): { ok: boolean; reason?: string } {
+    const tower = this.state.towers.find((t) => t.id === towerId);
+    if (!tower) return { ok: false, reason: 'Tower not found' };
+    if (tower.level >= 8) return { ok: false, reason: 'Max level reached' };
+
+    const cost = getTowerUpgradeCost(tower);
+    if (this.state.cash < cost) {
+      return { ok: false, reason: `Need $${formatMoney(cost)}` };
+    }
+
+    this.state.cash -= cost;
+    tower.level += 1;
+    this.spawnParticles(tower.pos, '#38bdf8', 14);
+    this.spawnFloatingText(tower.pos, `LVL ${tower.level}!`, '#38bdf8', 1.15);
+    this.callbacks.onAudio?.('upgrade');
+    return { ok: true };
+  }
+
+  public sellTower(towerId: number): { ok: boolean; refund: number } {
+    const idx = this.state.towers.findIndex((t) => t.id === towerId);
+    if (idx === -1) return { ok: false, refund: 0 };
+    const tower = this.state.towers[idx]!;
+    const refund = getTowerSellValue(tower);
+    this.state.towers.splice(idx, 1);
+    this.state.cash += refund;
+    this.spawnParticles(tower.pos, '#facc15', 10);
+    this.spawnFloatingText(tower.pos, `+$${formatMoney(refund)}`, '#facc15', 1.05);
+    this.callbacks.onAudio?.('sell');
+    return { ok: true, refund };
+  }
+
+  public signContract(contractId: ContractId): { ok: boolean; reason?: string } {
+    const check = canSignContract(this.state, contractId);
+    if (!check.ok) return check;
+
+    const def = CONTRACT_DEFS[contractId];
+    this.state.cash -= def.signCost;
+    this.state.activeContracts.push(contractId);
+    rebuildNetworkTopology(this.state);
+    this.spawnParticles(def.nodePos, def.color, 20);
+    this.spawnFloatingText(def.nodePos, `NEW CLIENT: ${def.name}`, def.color, 1.2);
+    this.callbacks.onAudio?.('upgrade');
+    this.callbacks.onToast?.(`Signed ${def.name}! New fiber lanes are now live.`, 'success');
+    return { ok: true };
+  }
+
+  public hireStaff(role: StaffRole): { ok: boolean; reason?: string } {
+    const def = STAFF_DEFS[role];
+    const level = this.state.staff[role];
+    if (level >= def.maxLevel) return { ok: false, reason: 'Max headcount reached' };
+
+    const cost = getStaffCost(role, level);
+    if (this.state.cash < cost) return { ok: false, reason: `Need $${formatMoney(cost)}` };
+
+    this.state.cash -= cost;
+    this.state.staff[role] = level + 1;
+    this.callbacks.onAudio?.('upgrade');
+    this.callbacks.onToast?.(`Hired ${def.name} (Lv.${level + 1})!`, 'info');
+    return { ok: true };
+  }
+
+  public unlockTech(techId: TechId): { ok: boolean; reason?: string } {
+    const check = canUnlockTech(this.state, techId);
+    if (!check.ok) return check;
+
+    const def = TECH_DEFS[techId];
+    this.state.cash -= def.cashCost;
+    this.state.intelPoints -= def.intelCost;
+    this.state.unlockedTech.push(techId);
+    if (techId === 'multi_region_failover') {
+      rebuildNetworkTopology(this.state);
+    }
+    this.callbacks.onAudio?.('tech');
+    this.callbacks.onToast?.(`R&D Complete: ${def.name}!`, 'success');
+    return { ok: true };
+  }
+
+  public expandRegion(): { ok: boolean; reason?: string } {
+    const cost = getRegionExpansionCost(this.state.regionsUnlocked);
+    if (this.state.cash < cost) {
+      return { ok: false, reason: `Need $${formatMoney(cost)}` };
+    }
+    this.state.cash -= cost;
+    this.state.regionsUnlocked += 1;
+    this.callbacks.onAudio?.('ipo');
+    this.callbacks.onToast?.(
+      `Expanded to Region #${this.state.regionsUnlocked}! +25% global revenue & +35% valuation.`,
+      'success'
+    );
+    return { ok: true };
+  }
+
+  public triggerIpoPrestige(): { ok: boolean; newMultiplier?: number; reason?: string } {
+    const valuation = calculateValuation(this.state);
+    const threshold = getIpoThreshold(this.state.prestigeCount);
+    if (valuation < threshold) {
+      return { ok: false, reason: `Requires $${formatMoney(threshold)} Valuation` };
+    }
+
+    const newMult = getNextPrestigeMultiplier(
+      this.state.prestigeMultiplier,
+      valuation,
+      this.state.prestigeCount
+    );
+    const nextPrestigeCount = this.state.prestigeCount + 1;
+    this.state = createInitialState(nextPrestigeCount, newMult);
+    this.legitSpawnAccum = 0;
+    this.threatSpawnAccum = 0;
+    this.socZapAccum = 0;
+    this.bossHeavySpawnAccum = 0;
+    this.callbacks.onAudio?.('ipo');
+    this.callbacks.onToast?.(
+      `IPO COMPLETE! Permanent Valuation & Revenue Multiplier is now ${newMult.toFixed(2)}x!`,
+      'success'
+    );
+    return { ok: true, newMultiplier: newMult };
+  }
+
+  public manualZapAt(worldPos: Vec2): { hit: boolean; killed: boolean; bounty: number } {
+    const zapRadius = 46;
+    let bestTarget: Packet | null = null;
+    let bestDist = Infinity;
+
+    for (const pkt of this.state.packets) {
+      if (!pkt.isThreat) continue;
+      const d = dist(worldPos, pkt.pos);
+      const effectiveRadius = zapRadius + pkt.radius;
+      if (d <= effectiveRadius && d < bestDist) {
+        bestDist = d;
+        bestTarget = pkt;
+      }
+    }
+
+    // Visual click pulse even if slight miss
+    this.pushBeam({
+      from: worldPos,
+      to: bestTarget ? { ...bestTarget.pos } : worldPos,
+      color: bestTarget ? '#38bdf8' : '#64748b',
+      width: bestTarget ? 3.5 : 2,
+      ttl: 0.16,
+      maxTtl: 0.16,
+      kind: 'zap',
+      radius: zapRadius * 0.72,
+    });
+
+    if (!bestTarget) {
+      return { hit: false, killed: false, bounty: 0 };
+    }
+
+    bestTarget.revealed = true;
+    const damage = getManualZapDamage(this.state);
+    this.state.stats.manualZaps += 1;
+    this.state.comboCount = Math.min(20, this.state.comboCount + 1);
+    this.state.comboTimer = 3.2;
+
+    const comboMult = getComboMultiplier(this.state.comboCount);
+    const killed = this.damagePacket(bestTarget, damage, 'manual', comboMult);
+    this.callbacks.onAudio?.('zap');
+
+    if (killed) {
+      this.spawnParticles(bestTarget.pos, '#38bdf8', 8);
+      if (this.state.comboCount >= 3) {
+        this.spawnFloatingText(
+          { x: bestTarget.pos.x, y: bestTarget.pos.y - 20 },
+          `COMBO x${this.state.comboCount} (${comboMult.toFixed(1)}x)`,
+          '#38bdf8',
+          1.12
+        );
+      }
+    } else {
+      this.spawnFloatingText(
+        { x: bestTarget.pos.x, y: bestTarget.pos.y - 12 },
+        `-${damage}`,
+        '#bae6fd',
+        0.82
+      );
+    }
+
+    return {
+      hit: true,
+      killed,
+      bounty: killed ? Math.round(bestTarget.bounty * comboMult) : 0,
+    };
+  }
+
+  public triggerBossEvent(kind?: 'botnet_ddos' | 'ransomware_campaign'): void {
+    if (this.state.bossEvent?.active) return;
+    const event = createBossEvent(this.state.wave, this.state.activeContracts, kind);
+    this.state.bossEvent = event;
+    this.bossHeavySpawnAccum = 2.0;
+    this.callbacks.onAudio?.('alert');
+    this.callbacks.onToast?.(`CRISIS ALERT: ${event.title}!`, 'danger');
+    // Spawn an immediate boss carrier
+    this.spawnThreatPacket(event.kind === 'botnet_ddos' ? 'boss_botnet' : 'boss_ransomware');
+  }
+
+  public step(rawDt: number): void {
+    if (this.state.paused) return;
+    const clampedDt = Math.min(0.1, Math.max(0, rawDt));
+    const dt = clampedDt * this.state.speedMultiplier;
+    if (dt <= 0) return;
+
+    this.state.stats.elapsedSeconds += dt;
+
+    // Combo decay
+    if (this.state.comboTimer > 0) {
+      this.state.comboTimer -= dt;
+      if (this.state.comboTimer <= 0) {
+        this.state.comboTimer = 0;
+        this.state.comboCount = 0;
+      }
+    }
+
+    // Wave progression
+    this.state.waveTimer += dt;
+    if (this.state.waveTimer >= WAVE_DURATION) {
+      this.state.waveTimer -= WAVE_DURATION;
+      this.state.wave += 1;
+      this.callbacks.onToast?.(`Threat Wave ${this.state.wave} initiated!`, 'warn');
+    }
+
+    // Boss Crisis scheduler & timer
+    if (this.state.bossEvent?.active) {
+      this.state.bossEvent.timeRemaining -= dt;
+      this.bossHeavySpawnAccum -= dt;
+      if (this.bossHeavySpawnAccum <= 0) {
+        this.bossHeavySpawnAccum = this.state.bossEvent.kind === 'botnet_ddos' ? 6.5 : 7.5;
+        this.spawnThreatPacket(
+          this.state.bossEvent.kind === 'botnet_ddos' ? 'boss_botnet' : 'boss_ransomware'
+        );
+      }
+      if (this.state.bossEvent.timeRemaining <= 0) {
+        this.resolveBossEvent();
+      }
+    } else {
+      this.state.bossCooldown -= dt;
+      if (this.state.bossCooldown <= 0 && this.state.wave >= 3) {
+        this.triggerBossEvent();
+        this.state.bossCooldown = Math.max(62, 96 - this.state.wave * 2);
+      }
+    }
+
+    // Passive retainer income + Staff passive generation
+    const passiveRetainer = getPassiveRetainerPerSec(this.state);
+    this.addCash(passiveRetainer * dt);
+
+    const estIncome = estimateIncomePerSec(this.state);
+    if (estIncome > this.state.stats.peakIncomePerSec) {
+      this.state.stats.peakIncomePerSec = estIncome;
+    }
+
+    // Threat Researcher generates Intel/sec
+    if (this.state.staff.threat_researcher > 0) {
+      const intelMult = hasTech(this.state, 'threat_intel_share') ? 1.5 : 1.0;
+      this.state.intelPoints += this.state.staff.threat_researcher * 2.4 * intelMult * dt;
+    }
+
+    // Incident Responder repairs SLA, Reputation & Server Shields
+    if (this.state.staff.incident_responder > 0) {
+      const lvl = this.state.staff.incident_responder;
+      this.state.slaUptime = Math.min(100, this.state.slaUptime + lvl * 0.45 * dt);
+      this.state.reputation = Math.min(100, this.state.reputation + lvl * 0.22 * dt);
+      for (const node of this.state.nodes) {
+        if (node.kind === 'server' && node.active) {
+          node.shield = Math.min(node.maxShield, node.shield + lvl * 2.5 * dt);
+        }
+      }
+    } else {
+      // Gentle natural baseline recovery so early game stays forgiving
+      this.state.slaUptime = Math.min(100, this.state.slaUptime + 0.14 * dt);
+    }
+
+    // SOC Analysts auto-zap threats
+    this.updateSocAnalysts(dt);
+
+    // Spawn packets (legitimate & threats)
+    this.updateSpawners(dt);
+
+    // Update towers (targeting, firing, quantum shield regen)
+    this.updateTowers(dt);
+
+    // Move packets & handle arrivals/breaches
+    this.updatePackets(dt);
+
+    // Update visuals
+    this.updateEffects(dt);
+  }
+
+  private addCash(amount: number): void {
+    if (amount <= 0) return;
+    this.state.cash += amount;
+    this.state.stats.totalCashEarned += amount;
+  }
+
+  private resolveBossEvent(): void {
+    const event = this.state.bossEvent;
+    if (!event) return;
+    event.active = false;
+    if (this.state.slaUptime >= 30) {
+      const cleanBonus = event.breachesDuringEvent === 0 ? 1.35 : 1.0;
+      const payout = Math.round(event.rewardCash * cleanBonus * this.state.prestigeMultiplier);
+      this.addCash(payout);
+      this.state.reputation = Math.min(100, this.state.reputation + 6);
+      this.state.intelPoints += 18;
+      this.state.stats.bossesSurvived += 1;
+      this.callbacks.onAudio?.('boss_win');
+      this.callbacks.onToast?.(
+        `CRISIS SURVIVED! +$${formatMoney(payout)} bounty${event.breachesDuringEvent === 0 ? ' (ZERO-BREACH BONUS!)' : ''}`,
+        'success'
+      );
+      this.spawnFloatingText(
+        { x: 500, y: 120 },
+        `CRISIS BONUS +$${formatMoney(payout)}`,
+        '#facc15',
+        1.45
+      );
+    } else {
+      this.callbacks.onToast?.('Crisis ended with heavy SLA damage. Stabilize your network!', 'danger');
+    }
+    this.state.bossEvent = null;
+  }
+
+  private updateSocAnalysts(dt: number): void {
+    const analysts = this.state.staff.soc_analyst;
+    if (analysts <= 0) return;
+
+    const triageMult = hasTech(this.state, 'ai_auto_triage') ? 2.0 : 1.0;
+    const zapsPerSec = analysts * 0.65 * triageMult;
+    this.socZapAccum += dt * zapsPerSec;
+
+    while (this.socZapAccum >= 1) {
+      this.socZapAccum -= 1;
+      const target = this.pickMostUrgentThreat();
+      if (!target) {
+        this.socZapAccum = 0.5;
+        break;
+      }
+      target.revealed = true;
+      const dmg = Math.round(
+        (20 + analysts * 14) * (hasTech(this.state, 'zero_day_sigs') ? 1.3 : 1)
+      );
+      this.pushBeam({
+        from: { x: 500, y: 580 },
+        to: { ...target.pos },
+        color: '#38bdf8',
+        width: 2.2,
+        ttl: 0.16,
+        maxTtl: 0.16,
+        kind: 'laser',
+      });
+      this.damagePacket(target, dmg, 'analyst', 1.0);
+    }
+  }
+
+  private pickMostUrgentThreat(): Packet | null {
+    let best: Packet | null = null;
+    let bestProgress = -1;
+    for (const pkt of this.state.packets) {
+      if (!pkt.isThreat) continue;
+      const progress = pkt.segmentIndex + pkt.segmentProgress;
+      if (progress > bestProgress) {
+        bestProgress = progress;
+        best = pkt;
+      }
+    }
+    return best;
+  }
+
+  private updateSpawners(dt: number): void {
+    const profile = getWaveSpawnProfile(
+      this.state.wave,
+      this.state.activeContracts,
+      this.state.bossEvent
+    );
+
+    this.legitSpawnAccum += dt;
+    if (this.legitSpawnAccum >= profile.legitInterval) {
+      this.legitSpawnAccum -= profile.legitInterval;
+      this.spawnLegitPacket();
+    }
+
+    this.threatSpawnAccum += dt;
+    if (this.threatSpawnAccum >= profile.threatInterval) {
+      this.threatSpawnAccum -= profile.threatInterval;
+      const kind = pickThreatKind(profile, this.rng);
+      this.spawnThreatPacket(kind);
+    }
+  }
+
+  private buildPathForContract(contractId: ContractId): Vec2[] {
+    const def = CONTRACT_DEFS[contractId];
+    const ingressId =
+      def.ingressIds[Math.floor(this.rng() * def.ingressIds.length)] ?? def.ingressIds[0]!;
+    const ingressNode = this.state.nodes.find((n) => n.id === ingressId);
+    const start = ingressNode ? ingressNode.pos : { x: 64, y: 300 };
+    return [
+      { ...start },
+      { ...def.hubPos },
+      { ...def.nodePos },
+    ];
+  }
+
+  public spawnLegitPacket(contractId?: ContractId): Packet {
+    const cid =
+      contractId ??
+      this.state.activeContracts[Math.floor(this.rng() * this.state.activeContracts.length)] ??
+      'local_cafe';
+    const path = this.buildPathForContract(cid);
+    const def = CONTRACT_DEFS[cid];
+    const pkt: Packet = {
+      id: this.state.nextEntityId++,
+      kind: 'legit',
+      isThreat: false,
+      path,
+      segmentIndex: 0,
+      segmentProgress: 0,
+      pos: { ...path[0]! },
+      hp: 1,
+      maxHp: 1,
+      speed: 122 + this.rng() * 22,
+      bounty: def.packetPayout,
+      slaDamage: 0,
+      repDamage: 0,
+      radius: 6,
+      color: '#34d399',
+      stealth: false,
+      revealed: true,
+      slowTimer: 0,
+      slowFactor: 0,
+      divertedByTowerId: null,
+      divertTimer: 0,
+      isBoss: false,
+      hitFlash: 0,
+    };
+    this.state.packets.push(pkt);
+    return pkt;
+  }
+
+  public spawnThreatPacket(
+    kind: Exclude<PacketKind, 'legit'>,
+    contractId?: ContractId
+  ): Packet {
+    const cid =
+      contractId ??
+      this.state.activeContracts[Math.floor(this.rng() * this.state.activeContracts.length)] ??
+      'local_cafe';
+    const path = this.buildPathForContract(cid);
+    const profile = getWaveSpawnProfile(
+      this.state.wave,
+      this.state.activeContracts,
+      this.state.bossEvent
+    );
+    const scaled = getScaledThreatStats(kind, profile);
+    const def = THREAT_DEFS[kind];
+    const anycastSlow = kind === 'ddos' && hasTech(this.state, 'bgp_anycast') ? 0.75 : 1.0;
+
+    const pkt: Packet = {
+      id: this.state.nextEntityId++,
+      kind,
+      isThreat: true,
+      path,
+      segmentIndex: 0,
+      segmentProgress: 0,
+      pos: { ...path[0]! },
+      hp: scaled.hp,
+      maxHp: scaled.hp,
+      speed: Math.round(scaled.speed * anycastSlow),
+      bounty: scaled.bounty,
+      slaDamage: scaled.slaDamage,
+      repDamage: scaled.repDamage,
+      radius: def.radius,
+      color: def.color,
+      stealth: def.stealth,
+      revealed: !def.stealth,
+      slowTimer: 0,
+      slowFactor: 0,
+      divertedByTowerId: null,
+      divertTimer: 0,
+      isBoss: def.isBoss,
+      hitFlash: 0,
+    };
+    this.state.packets.push(pkt);
+    if (this.state.bossEvent?.active) {
+      this.state.bossEvent.threatsSpawned += 1;
+    }
+    return pkt;
+  }
+
+  private updateTowers(dt: number): void {
+    for (const tower of this.state.towers) {
+      const def = TOWER_DEFS[tower.type];
+      const stats = getEffectiveTowerStats(tower, this.state);
+      tower.pulsePhase = (tower.pulsePhase + dt * 2.4) % (Math.PI * 2);
+
+      // Quantum Shield continuous server shield regeneration
+      if (stats.shieldRegen > 0) {
+        for (const node of this.state.nodes) {
+          if (node.kind === 'server' && node.active && node.shield < node.maxShield) {
+            if (dist(tower.pos, node.pos) <= stats.range + 45) {
+              node.shield = Math.min(node.maxShield, node.shield + stats.shieldRegen * dt);
+              if (this.rng() < dt * 2.5) {
+                this.pushBeam({
+                  from: { ...tower.pos },
+                  to: { ...node.pos },
+                  color: '#2dd4bf',
+                  width: 2.2,
+                  ttl: 0.22,
+                  maxTtl: 0.22,
+                  kind: 'shield',
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // Passive stealth reveal aura for IDS & Quantum
+      if (def.revealsStealth) {
+        for (const pkt of this.state.packets) {
+          if (pkt.isThreat && pkt.stealth && !pkt.revealed) {
+            if (dist(tower.pos, pkt.pos) <= stats.range) {
+              pkt.revealed = true;
+              this.spawnFloatingText(pkt.pos, 'EXPOSED!', '#c084fc', 0.9);
+            }
+          }
+        }
+      }
+
+      tower.cooldown -= dt;
+      if (tower.cooldown > 0) continue;
+
+      const target = this.findTowerTarget(tower, stats.range, def.revealsStealth);
+      if (!target) continue;
+
+      tower.cooldown = 1 / Math.max(0.1, stats.fireRate);
+      tower.angle = Math.atan2(target.pos.y - tower.pos.y, target.pos.x - tower.pos.x);
+
+      this.fireTower(tower, target, stats);
+    }
+  }
+
+  private findTowerTarget(tower: Tower, range: number, canSeeStealth: boolean): Packet | null {
+    let best: Packet | null = null;
+    let bestScore = -1;
+
+    for (const pkt of this.state.packets) {
+      if (!pkt.isThreat || pkt.hp <= 0) continue;
+      if (pkt.stealth && !pkt.revealed && !canSeeStealth) continue;
+      const d = dist(tower.pos, pkt.pos);
+      if (d > range) continue;
+
+      // Prioritize threats closest to breaching servers (bosses weighted higher)
+      const progress = pkt.segmentIndex + pkt.segmentProgress + (pkt.isBoss ? 0.6 : 0);
+      if (progress > bestScore) {
+        bestScore = progress;
+        best = pkt;
+      }
+    }
+    return best;
+  }
+
+  private fireTower(
+    tower: Tower,
+    target: Packet,
+    stats: ReturnType<typeof getEffectiveTowerStats>
+  ): void {
+    const def = TOWER_DEFS[tower.type];
+
+    if (def.aoeRadius > 0) {
+      // AoE Blast (WAF / Quantum splash)
+      this.pushBeam({
+        from: { ...tower.pos },
+        to: { ...target.pos },
+        color: def.color,
+        width: tower.type === 'quantum' ? 3.8 : 2.6,
+        ttl: 0.22,
+        maxTtl: 0.22,
+        kind: 'aoe',
+        radius: stats.aoeRadius,
+      });
+
+      const snapshot = [...this.state.packets];
+      for (const pkt of snapshot) {
+        if (!pkt.isThreat || pkt.hp <= 0) continue;
+        if (dist(target.pos, pkt.pos) <= stats.aoeRadius + pkt.radius) {
+          if (def.slowFactor > 0) {
+            pkt.slowFactor = Math.max(pkt.slowFactor, def.slowFactor);
+            pkt.slowTimer = Math.max(pkt.slowTimer, def.slowDuration);
+          }
+          const dmg = pkt.id === target.id ? stats.damage : Math.round(stats.damage * 0.72);
+          tower.totalDamage += dmg;
+          const killed = this.damagePacket(pkt, dmg, 'tower', 1.0, tower);
+          if (killed) tower.kills += 1;
+        }
+      }
+      return;
+    }
+
+    // Honeypot diversion & intel cash harvest
+    if (tower.type === 'honeypot') {
+      target.divertedByTowerId = tower.id;
+      target.divertTimer = 1.65;
+      target.slowFactor = Math.max(target.slowFactor, def.slowFactor);
+      target.slowTimer = Math.max(target.slowTimer, def.slowDuration);
+
+      const intelCash = Math.round(stats.intelBonus * this.state.prestigeMultiplier);
+      if (intelCash > 0) {
+        this.addCash(intelCash);
+        tower.cashGenerated += intelCash;
+        this.state.intelPoints += hasTech(this.state, 'threat_intel_share') ? 2.2 : 1.3;
+        this.spawnFloatingText(tower.pos, `+$${formatMoney(intelCash)} INTEL`, '#facc15', 0.92);
+      }
+
+      this.pushBeam({
+        from: { ...tower.pos },
+        to: { ...target.pos },
+        color: def.color,
+        width: 2.4,
+        ttl: 0.24,
+        maxTtl: 0.24,
+        kind: 'honeypot',
+      });
+    } else {
+      // Standard single-target beam (Firewall / IDS)
+      if (def.slowFactor > 0) {
+        target.slowFactor = Math.max(target.slowFactor, def.slowFactor);
+        target.slowTimer = Math.max(target.slowTimer, def.slowDuration);
+      }
+      if (def.revealsStealth) {
+        target.revealed = true;
+      }
+      if (stats.intelBonus > 0) {
+        this.state.intelPoints += hasTech(this.state, 'threat_intel_share') ? 1.4 : 0.8;
+      }
+      this.pushBeam({
+        from: { ...tower.pos },
+        to: { ...target.pos },
+        color: def.color,
+        width: tower.type === 'ids' ? 2.5 : 2.1,
+        ttl: 0.14,
+        maxTtl: 0.14,
+        kind: 'laser',
+      });
+    }
+
+    tower.totalDamage += stats.damage;
+    const killed = this.damagePacket(target, stats.damage, 'tower', 1.0, tower);
+    if (killed) {
+      tower.kills += 1;
+    }
+  }
+
+  private damagePacket(
+    pkt: Packet,
+    damage: number,
+    source: 'manual' | 'tower' | 'analyst',
+    comboMult: number,
+    tower?: Tower
+  ): boolean {
+    if (pkt.hp <= 0) return false;
+    pkt.hp -= damage;
+    pkt.hitFlash = 0.14;
+
+    if (pkt.hp > 0) {
+      this.spawnParticles(pkt.pos, pkt.color, 3);
+      return false;
+    }
+
+    // Threat neutralized!
+    const idx = this.state.packets.findIndex((p) => p.id === pkt.id);
+    if (idx !== -1) {
+      this.state.packets.splice(idx, 1);
+    }
+
+    const intelShareMult = hasTech(this.state, 'threat_intel_share') ? 1.45 : 1.0;
+    const bounty = Math.round(
+      pkt.bounty * comboMult * intelShareMult * this.state.prestigeMultiplier
+    );
+    this.addCash(bounty);
+    if (tower) {
+      tower.cashGenerated += bounty;
+    }
+
+    const intelGain = (pkt.isBoss ? 8 : 1.1) * (hasTech(this.state, 'threat_intel_share') ? 1.5 : 1);
+    this.state.intelPoints += intelGain;
+    this.state.stats.threatsBlocked += 1;
+    this.state.reputation = Math.min(100, this.state.reputation + (pkt.isBoss ? 2.5 : 0.18));
+
+    if (this.state.bossEvent?.active) {
+      this.state.bossEvent.threatsDefeated += 1;
+    }
+
+    this.spawnParticles(pkt.pos, pkt.color, pkt.isBoss ? 24 : 10);
+    this.spawnFloatingText(
+      pkt.pos,
+      `+$${formatMoney(bounty)}`,
+      source === 'manual' ? '#38bdf8' : '#34d399',
+      pkt.isBoss ? 1.35 : 0.96
+    );
+    return true;
+  }
+
+  private updatePackets(dt: number): void {
+    const tier = getCompanyTier(calculateValuation(this.state));
+    const revMult = getRevenueMultiplier(this.state, tier.incomeBonus);
+    const autoExposeNearServer = hasTech(this.state, 'zero_day_sigs');
+
+    for (let i = this.state.packets.length - 1; i >= 0; i -= 1) {
+      const pkt = this.state.packets[i]!;
+      if (pkt.hitFlash > 0) pkt.hitFlash = Math.max(0, pkt.hitFlash - dt);
+
+      if (pkt.slowTimer > 0) {
+        pkt.slowTimer -= dt;
+        if (pkt.slowTimer <= 0) {
+          pkt.slowFactor = 0;
+        }
+      }
+
+      // Honeypot diversion pulls threat slightly toward the honeypot before resuming path
+      if (pkt.divertTimer > 0 && pkt.divertedByTowerId !== null) {
+        pkt.divertTimer -= dt;
+        const hpTower = this.state.towers.find((t) => t.id === pkt.divertedByTowerId);
+        if (hpTower) {
+          const dx = hpTower.pos.x - pkt.pos.x;
+          const dy = hpTower.pos.y - pkt.pos.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 22) {
+            const pull = Math.min(d, pkt.speed * 0.48 * dt);
+            pkt.pos.x += (dx / d) * pull;
+            pkt.pos.y += (dy / d) * pull;
+            continue;
+          }
+        }
+        if (pkt.divertTimer <= 0) {
+          pkt.divertedByTowerId = null;
+        }
+      }
+
+      const start = pkt.path[pkt.segmentIndex];
+      const end = pkt.path[pkt.segmentIndex + 1];
+      if (!start || !end) {
+        this.state.packets.splice(i, 1);
+        continue;
+      }
+
+      const segLen = Math.max(1, dist(start, end));
+      const effectiveSpeed = pkt.speed * (1 - pkt.slowFactor);
+      pkt.segmentProgress += (effectiveSpeed * dt) / segLen;
+
+      if (pkt.segmentProgress >= 1) {
+        pkt.segmentIndex += 1;
+        pkt.segmentProgress = 0;
+        if (pkt.segmentIndex >= pkt.path.length - 1) {
+          // Arrived at target server node!
+          pkt.pos = { ...end };
+          this.handlePacketArrival(pkt, revMult);
+          this.state.packets.splice(i, 1);
+          continue;
+        }
+      }
+
+      const curStart = pkt.path[pkt.segmentIndex]!;
+      const curEnd = pkt.path[pkt.segmentIndex + 1]!;
+      const targetX = curStart.x + (curEnd.x - curStart.x) * pkt.segmentProgress;
+      const targetY = curStart.y + (curEnd.y - curStart.y) * pkt.segmentProgress;
+      // Smoothly re-converge if returning from honeypot diversion
+      pkt.pos.x += (targetX - pkt.pos.x) * Math.min(1, dt * 10);
+      pkt.pos.y += (targetY - pkt.pos.y) * Math.min(1, dt * 10);
+
+      if (autoExposeNearServer && pkt.stealth && !pkt.revealed && pkt.pos.x > 660) {
+        pkt.revealed = true;
+      }
+    }
+  }
+
+  private handlePacketArrival(pkt: Packet, revMult: number): void {
+    const serverNode = this.state.nodes.find(
+      (n) => n.kind === 'server' && dist(n.pos, pkt.pos) < 35
+    );
+
+    if (!pkt.isThreat) {
+      const earned = Math.max(1, Math.round(pkt.bounty * revMult));
+      this.addCash(earned);
+      this.state.stats.packetsDelivered += 1;
+      this.spawnFloatingText(
+        { x: pkt.pos.x - 16, y: pkt.pos.y - 14 },
+        `+$${formatMoney(earned)}`,
+        '#34d399',
+        0.85
+      );
+      this.callbacks.onAudio?.('cash');
+      return;
+    }
+
+    // Threat reached server! Check server shields first
+    if (serverNode) {
+      serverNode.hitFlash = 0.35;
+      if (serverNode.shield > 0) {
+        const shieldDamage = pkt.slaDamage * 5.5;
+        if (serverNode.shield >= shieldDamage) {
+          serverNode.shield -= shieldDamage;
+          this.spawnParticles(serverNode.pos, '#2dd4bf', 10);
+          this.spawnFloatingText(serverNode.pos, 'SHIELD ABSORBED', '#2dd4bf', 0.92);
+          return;
+        }
+        const ratio = 1 - serverNode.shield / shieldDamage;
+        serverNode.shield = 0;
+        this.applyBreach(pkt, ratio, serverNode.pos);
+        return;
+      }
+    }
+
+    this.applyBreach(pkt, 1.0, serverNode?.pos ?? pkt.pos);
+  }
+
+  private applyBreach(pkt: Packet, scale: number, pos: Vec2): void {
+    const slaHit = pkt.slaDamage * scale;
+    const repHit = pkt.repDamage * scale;
+    this.state.slaUptime = Math.max(5, this.state.slaUptime - slaHit);
+    this.state.reputation = Math.max(5, this.state.reputation - repHit);
+    this.state.stats.breaches += 1;
+    this.state.comboCount = 0;
+    this.state.comboTimer = 0;
+    if (this.state.bossEvent?.active) {
+      this.state.bossEvent.breachesDuringEvent += 1;
+    }
+    this.spawnParticles(pos, '#ef4444', 18);
+    this.spawnFloatingText(pos, `BREACH -${slaHit.toFixed(1)}% SLA`, '#ef4444', 1.15);
+    this.callbacks.onAudio?.('breach');
+  }
+
+  private pushBeam(beam: GameState['beams'][number]): void {
+    if (this.state.beams.length >= MAX_BEAMS) {
+      this.state.beams.shift();
+    }
+    this.state.beams.push(beam);
+  }
+
+  public spawnParticles(pos: Vec2, color: string, count: number): void {
+    for (let i = 0; i < count; i += 1) {
+      if (this.state.particles.length >= MAX_PARTICLES) {
+        this.state.particles.shift();
+      }
+      const angle = this.rng() * Math.PI * 2;
+      const speed = 35 + this.rng() * 110;
+      const ttl = 0.25 + this.rng() * 0.35;
+      this.state.particles.push({
+        pos: { x: pos.x, y: pos.y },
+        vel: { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed },
+        color,
+        size: 1.8 + this.rng() * 2.8,
+        ttl,
+        maxTtl: ttl,
+      });
+    }
+  }
+
+  public spawnFloatingText(pos: Vec2, text: string, color: string, scale = 1): void {
+    if (this.state.floatingTexts.length >= MAX_FLOATING_TEXTS) {
+      this.state.floatingTexts.shift();
+    }
+    this.state.floatingTexts.push({
+      pos: { x: pos.x, y: pos.y },
+      velY: -32,
+      text,
+      color,
+      ttl: 0.95,
+      maxTtl: 0.95,
+      scale,
+    });
+  }
+
+  private updateEffects(dt: number): void {
+    for (const node of this.state.nodes) {
+      if (node.hitFlash > 0) node.hitFlash = Math.max(0, node.hitFlash - dt);
+    }
+
+    for (const link of this.state.links) {
+      link.pulseOffset = (link.pulseOffset + dt * 0.45) % 1;
+    }
+
+    for (let i = this.state.beams.length - 1; i >= 0; i -= 1) {
+      const b = this.state.beams[i]!;
+      b.ttl -= dt;
+      if (b.ttl <= 0) this.state.beams.splice(i, 1);
+    }
+
+    for (let i = this.state.particles.length - 1; i >= 0; i -= 1) {
+      const p = this.state.particles[i]!;
+      p.ttl -= dt;
+      p.pos.x += p.vel.x * dt;
+      p.pos.y += p.vel.y * dt;
+      p.vel.x *= 0.94;
+      p.vel.y *= 0.94;
+      if (p.ttl <= 0) this.state.particles.splice(i, 1);
+    }
+
+    for (let i = this.state.floatingTexts.length - 1; i >= 0; i -= 1) {
+      const ft = this.state.floatingTexts[i]!;
+      ft.ttl -= dt;
+      ft.pos.y += ft.velY * dt;
+      if (ft.ttl <= 0) this.state.floatingTexts.splice(i, 1);
+    }
+  }
+}

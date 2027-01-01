@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>packetstorm — Cyber-Defense Startup Tycoon</title>
+    <meta
+      name="description"
+      content="Scale your cybersecurity SOC startup from a Garage MSP to Global Sovereign Defense in real-time neon network combat."
+    />
+    <link rel="stylesheet" href="./assets/style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-group">
+          <div class="brand-logo">⚡ packetstorm</div>
+          <span id="hud-tier" class="tier-badge">Tier 1: Garage MSP</span>
+          <span id="hud-wave" class="wave-badge">W1</span>
+          <span id="hud-combo" class="combo-badge" hidden>ZAP COMBO x2</span>
+        </div>
+
+        <div class="telemetry-bar">
+          <div class="metric">
+            <span class="metric-label">CASH</span>
+            <span id="hud-cash" class="metric-val val-green">$500</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">INCOME</span>
+            <span id="hud-income" class="metric-val val-cyan">+$12/s</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">INTEL</span>
+            <span id="hud-intel" class="metric-val val-purple">0 IOC</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">SLA UPTIME</span>
+            <span id="hud-sla" class="metric-val">100.0%</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">REPUTATION</span>
+            <span id="hud-rep" class="metric-val">68%</span>
+          </div>
+          <div class="metric metric-ipo">
+            <span class="metric-label">VALUATION / IPO</span>
+            <div class="ipo-mini-row">
+              <span id="hud-valuation" class="metric-val val-gold">$2,200</span>
+              <span id="hud-ipo-pct" class="ipo-mini-pct">1%</span>
+            </div>
+            <div class="ipo-mini-bar">
+              <div id="hud-ipo-fill" class="ipo-mini-fill" style="width: 1%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <button id="btn-market" class="ctrl-btn ctrl-cyan" title="Open Client Contract Market (C)">
+            Clients
+          </button>
+          <button id="btn-crisis" class="ctrl-btn ctrl-warn" title="Trigger a Boss Crisis wave for massive bounty cash">
+            Storm!
+          </button>
+          <button id="btn-speed" class="ctrl-btn" title="Toggle 1x / 2x speed (F)">1x</button>
+          <button id="btn-pause" class="ctrl-btn" title="Pause / Resume (Space)">Pause</button>
+          <button id="btn-mute" class="ctrl-btn" title="Toggle Web Audio SFX (M)">Audio: ON</button>
+          <button id="btn-save" class="ctrl-btn" title="Save game to localStorage">Save</button>
+          <button id="btn-reset" class="ctrl-btn ctrl-danger" title="Reset all progress">Reset</button>
+        </div>
+      </header>
+
+      <div id="boss-banner" class="boss-banner" hidden>
+        <div class="boss-banner-left">
+          <span class="boss-pill">CRISIS ALERT</span>
+          <strong id="boss-title">BOTNET DDOS STORM</strong>
+          <span id="boss-subtitle">Hold SLA to claim crisis bounty!</span>
+        </div>
+        <div class="boss-banner-right">
+          <span id="boss-reward" class="boss-reward">Bounty: $1,000</span>
+          <span id="boss-timer" class="boss-timer">22s</span>
+        </div>
+      </div>
+
+      <main class="workspace">
+        <section class="stage-column">
+          <div class="canvas-wrap">
+            <canvas id="network-canvas"></canvas>
+            <div id="tower-inspector" class="tower-inspector" hidden></div>
+            <div id="tower-tooltip" class="tower-tooltip" hidden></div>
+            <div id="toast-container" class="toast-container"></div>
+          </div>
+
+          <footer class="arsenal-bar">
+            <div class="arsenal-label">
+              <strong>DEFENSE INFRASTRUCTURE</strong>
+              <span>Keys 1–5 Select · Space Pause · F Speed · M Audio · C Clients · Esc Cancel</span>
+            </div>
+            <div id="tower-dock" class="tower-dock"></div>
+          </footer>
+        </section>
+
+        <aside class="command-panel">
+          <nav class="panel-tabs">
+            <button class="tab-btn active" data-tab="contracts">Contracts</button>
+            <button class="tab-btn" data-tab="staff">Staff</button>
+            <button class="tab-btn" data-tab="tech">R&amp;D Tech</button>
+            <button class="tab-btn" data-tab="ipo">IPO / Scale</button>
+          </nav>
+          <div id="panel-body" class="panel-body"></div>
+        </aside>
+      </main>
+    </div>
+
+    <div id="market-modal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="market-modal-title">
+        <div class="modal-header">
+          <div>
+            <h2 id="market-modal-title">Client Contract Market</h2>
+            <p class="modal-sub">Expand your live fiber topology, multiply SLA retainers, and unlock enterprise tiers.</p>
+          </div>
+          <button id="btn-close-market" class="ctrl-btn">Close [Esc]</button>
+        </div>
+        <div id="market-grid" class="market-grid"></div>
+      </div>
+    </div>
+
+    <script src="./assets/app.js" defer></script>
+  </body>
+</html>
