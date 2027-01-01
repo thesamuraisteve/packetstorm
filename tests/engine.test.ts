@@ -158,4 +158,26 @@ describe('GameEngine Simulation', () => {
     engine.step(0.05);
     expect(engine.state.stats.elapsedSeconds).toBeCloseTo(0.1, 4);
   });
+
+  it('starts Tier 1 with two active fiber lanes and respects the opening crisis grace window', () => {
+    const engine = new GameEngine({}, () => 0.5);
+    const activeServers = engine.state.nodes.filter((n) => n.kind === 'server' && n.active);
+    const activeLinks = engine.state.links.filter((l) => l.active);
+    expect(activeServers).toHaveLength(2);
+    expect(activeLinks.length).toBeGreaterThanOrEqual(4);
+    expect(engine.state.packets.length).toBeGreaterThanOrEqual(2);
+
+    // Even if wave >= 3 and bossCooldown reaches 0 early, auto-crisis waits for 45s grace window
+    engine.state.wave = 3;
+    engine.state.bossCooldown = 0.01;
+    engine.state.stats.elapsedSeconds = 10;
+    engine.step(0.05);
+    expect(engine.state.bossEvent).toBeNull();
+
+    // Once past the 45s grace window, auto-crisis can trigger normally
+    engine.state.stats.elapsedSeconds = 46;
+    engine.state.bossCooldown = 0.01;
+    engine.step(0.05);
+    expect(engine.state.bossEvent?.active).toBe(true);
+  });
 });

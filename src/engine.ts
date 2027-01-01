@@ -62,7 +62,8 @@ export interface EngineCallbacks {
 const MAX_PARTICLES = 180;
 const MAX_FLOATING_TEXTS = 48;
 const MAX_BEAMS = 48;
-const WAVE_DURATION = 30; // seconds per wave
+export const WAVE_DURATION = 30; // seconds per wave
+const AUTO_BOSS_GRACE_SECONDS = 45; // Let player enjoy crisp onboarding waves before auto-crisis
 
 function dist(a: Vec2, b: Vec2): number {
   const dx = a.x - b.x;
@@ -133,8 +134,12 @@ export function rebuildNetworkTopology(state: GameState): void {
 
   const activeIngressIds = new Set<string>();
   for (const cid of state.activeContracts) {
-    for (const ingId of CONTRACT_DEFS[cid].ingressIds) {
+    const def = CONTRACT_DEFS[cid];
+    for (const ingId of def.ingressIds) {
       activeIngressIds.add(ingId);
+    }
+    if (def.secondaryLane) {
+      activeIngressIds.add(def.secondaryLane.ingressId);
     }
   }
 
@@ -205,6 +210,57 @@ export function rebuildNetworkTopology(state: GameState): void {
       active: isActive,
       pulseOffset: (links.length * 0.37) % 1,
     });
+
+    if (def.secondaryLane) {
+      const sec = def.secondaryLane;
+      const secHubId = `hub-${cid}-sec`;
+      const secServerId = `srv-${cid}-sec`;
+      const prevSecShield = prevShields.get(secServerId);
+
+      nodes.push({
+        id: secHubId,
+        kind: 'hub',
+        label: sec.hubLabel,
+        pos: { ...sec.hubPos },
+        contractId: cid,
+        shield: 0,
+        maxShield: 0,
+        hitFlash: 0,
+        active: isActive,
+        color: def.color,
+      });
+
+      nodes.push({
+        id: secServerId,
+        kind: 'server',
+        label: sec.serverLabel,
+        pos: { ...sec.serverPos },
+        contractId: cid,
+        shield: prevSecShield !== undefined ? Math.min(maxShield, prevSecShield) : maxShield,
+        maxShield,
+        hitFlash: 0,
+        active: isActive,
+        color: def.color,
+      });
+
+      links.push({
+        id: `lnk-${sec.ingressId}-${secHubId}`,
+        fromId: sec.ingressId,
+        toId: secHubId,
+        contractId: cid,
+        active: isActive,
+        pulseOffset: (links.length * 0.29 + 0.5) % 1,
+      });
+
+      links.push({
+        id: `lnk-${secHubId}-${secServerId}`,
+        fromId: secHubId,
+        toId: secServerId,
+        contractId: cid,
+        active: isActive,
+        pulseOffset: (links.length * 0.41 + 0.25) % 1,
+      });
+    }
   }
 
   state.nodes = nodes;
@@ -228,8 +284,25 @@ export class GameEngine {
   }
 
   private seedOpeningTraffic(): void {
-    // Give immediate visual life on frame 1 so the network feels alive immediately
-    this.spawnLegitPacket('local_cafe');
+    // Give immediate visual life across both Tier-1 lanes on frame 1
+    const p1 = this.spawnLegitPacket('local_cafe', 0);
+    p1.segmentProgress = 0.22;
+    this.snapPacketToProgress(p1);
+
+    const p2 = this.spawnLegitPacket('local_cafe', 1);
+    p2.segmentProgress = 0.54;
+    this.snapPacketToProgress(p2);
+  }
+
+  private snapPacketToProgress(pkt: Packet): void {
+    const start = pkt.path[pkt.segmentIndex];
+    const end = pkt.path[pkt.segmentIndex + 1];
+    if (!start || !end) return;
+    pkt.pos = {
+      x: start.x + (end.x - start.x) * pkt.segmentProgress,
+      y: start.y + (end.y - start.y) * pkt.segmentProgress,
+    };
+    pkt.trail = [{ ...pkt.pos }];
   }
 
   public loadSave(payload: SavePayloadV2): void {
@@ -481,17 +554,39 @@ export class GameEngine {
       }
     }
 
-    // Visual click pulse even if slight miss
+    // Dramatic electric lightning arc from SOC command rail to target (or click spark)
+    const arcOrigin: Vec2 = bestTarget
+      ? {
+          x: Math.max(120, Math.min(880, bestTarget.pos.x + (this.rng() - 0.5) * 90)),
+          y: bestTarget.pos.y < 300 ? 36 : 566,
+        }
+      : worldPos;
+
     this.pushBeam({
-      from: worldPos,
+      from: arcOrigin,
       to: bestTarget ? { ...bestTarget.pos } : worldPos,
       color: bestTarget ? '#38bdf8' : '#64748b',
-      width: bestTarget ? 3.5 : 2,
-      ttl: 0.16,
-      maxTtl: 0.16,
+      width: bestTarget ? 3.2 : 1.8,
+      ttl: bestTarget ? 0.22 : 0.14,
+      maxTtl: bestTarget ? 0.22 : 0.14,
       kind: 'zap',
-      radius: zapRadius * 0.72,
+      radius: bestTarget ? zapRadius * 0.78 : zapRadius * 0.45,
+      seed: Math.floor(this.rng() * 10_000),
     });
+
+    if (bestTarget && dist(worldPos, bestTarget.pos) > 8) {
+      this.pushBeam({
+        from: worldPos,
+        to: { ...bestTarget.pos },
+        color: '#bae6fd',
+        width: 2.0,
+        ttl: 0.16,
+        maxTtl: 0.16,
+        kind: 'zap',
+        radius: 0,
+        seed: Math.floor(this.rng() * 10_000),
+      });
+    }
 
     if (!bestTarget) {
       return { hit: false, killed: false, bounty: 0 };
@@ -584,7 +679,11 @@ export class GameEngine {
       }
     } else {
       this.state.bossCooldown -= dt;
-      if (this.state.bossCooldown <= 0 && this.state.wave >= 3) {
+      if (
+        this.state.bossCooldown <= 0 &&
+        this.state.wave >= 3 &&
+        this.state.stats.elapsedSeconds >= AUTO_BOSS_GRACE_SECONDS
+      ) {
         this.triggerBossEvent();
         this.state.bossCooldown = Math.max(62, 96 - this.state.wave * 2);
       }
@@ -694,9 +793,11 @@ export class GameEngine {
         to: { ...target.pos },
         color: '#38bdf8',
         width: 2.2,
-        ttl: 0.16,
-        maxTtl: 0.16,
-        kind: 'laser',
+        ttl: 0.18,
+        maxTtl: 0.18,
+        kind: 'zap',
+        radius: 16,
+        seed: Math.floor(this.rng() * 10_000),
       });
       this.damagePacket(target, dmg, 'analyst', 1.0);
     }
@@ -737,12 +838,27 @@ export class GameEngine {
     }
   }
 
-  private buildPathForContract(contractId: ContractId): Vec2[] {
+  private buildPathForContract(contractId: ContractId, laneHint?: 0 | 1): Vec2[] {
     const def = CONTRACT_DEFS[contractId];
+    const useSecondary =
+      Boolean(def.secondaryLane) &&
+      (laneHint === 1 || (laneHint === undefined && this.rng() > 0.5));
+
+    if (useSecondary && def.secondaryLane) {
+      const sec = def.secondaryLane;
+      const ingressNode = this.state.nodes.find((n) => n.id === sec.ingressId);
+      const start = ingressNode ? ingressNode.pos : { x: 64, y: 445 };
+      return [
+        { ...start },
+        { ...sec.hubPos },
+        { ...sec.serverPos },
+      ];
+    }
+
     const ingressId =
       def.ingressIds[Math.floor(this.rng() * def.ingressIds.length)] ?? def.ingressIds[0]!;
     const ingressNode = this.state.nodes.find((n) => n.id === ingressId);
-    const start = ingressNode ? ingressNode.pos : { x: 64, y: 300 };
+    const start = ingressNode ? ingressNode.pos : { x: 64, y: 290 };
     return [
       { ...start },
       { ...def.hubPos },
@@ -750,12 +866,12 @@ export class GameEngine {
     ];
   }
 
-  public spawnLegitPacket(contractId?: ContractId): Packet {
+  public spawnLegitPacket(contractId?: ContractId, laneHint?: 0 | 1): Packet {
     const cid =
       contractId ??
       this.state.activeContracts[Math.floor(this.rng() * this.state.activeContracts.length)] ??
       'local_cafe';
-    const path = this.buildPathForContract(cid);
+    const path = this.buildPathForContract(cid, laneHint);
     const def = CONTRACT_DEFS[cid];
     const pkt: Packet = {
       id: this.state.nextEntityId++,
@@ -781,6 +897,7 @@ export class GameEngine {
       divertTimer: 0,
       isBoss: false,
       hitFlash: 0,
+      trail: [{ ...path[0]! }],
     };
     this.state.packets.push(pkt);
     return pkt;
@@ -828,6 +945,7 @@ export class GameEngine {
       divertTimer: 0,
       isBoss: def.isBoss,
       hitFlash: 0,
+      trail: [{ ...path[0]! }],
     };
     this.state.packets.push(pkt);
     if (this.state.bossEvent?.active) {
@@ -1116,6 +1234,15 @@ export class GameEngine {
       // Smoothly re-converge if returning from honeypot diversion
       pkt.pos.x += (targetX - pkt.pos.x) * Math.min(1, dt * 10);
       pkt.pos.y += (targetY - pkt.pos.y) * Math.min(1, dt * 10);
+
+      // Record compact motion trail for glowing comet visuals
+      const lastTrail = pkt.trail[pkt.trail.length - 1];
+      if (!lastTrail || dist(lastTrail, pkt.pos) >= 6) {
+        pkt.trail.push({ x: pkt.pos.x, y: pkt.pos.y });
+        if (pkt.trail.length > 7) {
+          pkt.trail.shift();
+        }
+      }
 
       if (autoExposeNearServer && pkt.stealth && !pkt.revealed && pkt.pos.x > 660) {
         pkt.revealed = true;
