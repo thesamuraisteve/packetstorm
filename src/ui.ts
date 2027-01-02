@@ -1,7 +1,13 @@
 import type { SoundFX } from './audio';
 import {
+  COMPLIANCE_CERT_ORDER,
+  COMPLIANCE_CERTS,
   CONTRACT_DEFS,
   CONTRACT_ORDER,
+  FUNDING_ROUND_ORDER,
+  FUNDING_ROUNDS,
+  HQ_STAGES,
+  MAX_TOWER_LEVEL,
   STAFF_DEFS,
   STAFF_ORDER,
   TECH_DEFS,
@@ -11,32 +17,104 @@ import {
 } from './config';
 import {
   calculateValuation,
+  canEarnComplianceCert,
+  canRaiseFundingRound,
   canSignContract,
   canUnlockTech,
+  canUpgradeHq,
   estimateIncomePerSec,
   formatMoney,
   getCompanyTier,
   getEffectiveTowerStats,
+  getFounderEquityBonus,
+  getHqStage,
   getIpoThreshold,
+  getNetProfitPerSec,
+  getNextHqStage,
   getNextPrestigeMultiplier,
   getRegionExpansionCost,
   getStaffCost,
+  getTotalBurnPerSec,
+  getTotalStaffCount,
   getTowerCost,
   getTowerSellValue,
   getTowerUpgradeCost,
+  hasComplianceCert,
   hasTech,
 } from './economy';
 import type { GameEngine } from './engine';
 import type { NetworkRenderer, RenderInteractionState } from './renderer';
 import { clearStorage, saveToStorage } from './storage';
-import type { ContractId, StaffRole, TechId, TowerType } from './types';
+import type {
+  ComplianceCertId,
+  ContractId,
+  FundingRoundId,
+  StaffRole,
+  TechId,
+  TowerType,
+} from './types';
 
-type TabName = 'contracts' | 'staff' | 'tech' | 'ipo';
+type TabName = 'contracts' | 'staff' | 'tech' | 'company' | 'ipo';
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing required DOM element #${id}`);
   return el as T;
+}
+
+function getHardwareSvg(type: TowerType, color: string): string {
+  switch (type) {
+    case 'firewall':
+      return `<svg class="hw-icon" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="12" rx="2" stroke="${color}" stroke-width="1.6" fill="#0b1528"/>
+        <path d="M5 6h8M5 10h8M9 2v4M7 6v4M11 10v4" stroke="${color}" stroke-width="1.2"/>
+        <rect x="15.5" y="4.5" width="3.5" height="2.8" fill="${color}"/>
+        <rect x="15.5" y="8.8" width="3.5" height="2.8" fill="#34d399"/>
+      </svg>`;
+    case 'ids':
+      return `<svg class="hw-icon" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+        <path d="M6 4L4 1M18 4l2-3" stroke="#cbd5e1" stroke-width="1.4" stroke-linecap="round"/>
+        <rect x="3" y="4" width="18" height="11" rx="2" stroke="${color}" stroke-width="1.6" fill="#120f29"/>
+        <path d="M5.5 9.5l2.5-2.5 2.5 4 2.5-4.5 2.5 3 2.5-1.5" stroke="#38bdf8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`;
+    case 'honeypot':
+      return `<svg class="hw-icon" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+        <rect x="4" y="2" width="16" height="12" rx="2" stroke="${color}" stroke-width="1.5" fill="#1c1306"/>
+        <ellipse cx="12" cy="5.5" rx="4.5" ry="1.8" stroke="#fbbf24" stroke-width="1.2"/>
+        <path d="M7.5 5.5v5c0 1 2 1.8 4.5 1.8s4.5-.8 4.5-1.8v-5" stroke="#fbbf24" stroke-width="1.2"/>
+      </svg>`;
+    case 'waf':
+      return `<svg class="hw-icon" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="12" rx="2" stroke="${color}" stroke-width="1.6" fill="#1f0d18"/>
+        <circle cx="7" cy="8" r="3" stroke="#fda4af" stroke-width="1.2"/>
+        <circle cx="17" cy="8" r="3" stroke="#fda4af" stroke-width="1.2"/>
+        <rect x="10.2" y="5" width="3.6" height="6" rx="1" fill="${color}"/>
+      </svg>`;
+    case 'quantum':
+      return `<svg class="hw-icon" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+        <polygon points="12,1.5 19,4.5 19,11.5 12,14.5 5,11.5 5,4.5" stroke="${color}" stroke-width="1.6" fill="#071d22"/>
+        <circle cx="12" cy="8" r="2.6" fill="#99f6e4"/>
+      </svg>`;
+    case 'bgp_scrubber':
+      return `<svg class="hw-icon" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="12" rx="2" stroke="${color}" stroke-width="1.6" fill="#071b16"/>
+        <rect x="4.5" y="4.5" width="4" height="7" stroke="${color}" stroke-width="1.1"/>
+        <rect x="11" y="4.5" width="2.2" height="2" fill="${color}"/>
+        <rect x="14.5" y="4.5" width="2.2" height="2" fill="#38bdf8"/>
+        <rect x="18" y="4.5" width="2.2" height="2" fill="#f59e0b"/>
+        <rect x="11" y="8.5" width="2.2" height="2" fill="#38bdf8"/>
+        <rect x="14.5" y="8.5" width="2.2" height="2" fill="${color}"/>
+        <rect x="18" y="8.5" width="2.2" height="2" fill="${color}"/>
+      </svg>`;
+    case 'siem_soar':
+      return `<svg class="hw-icon" viewBox="0 0 24 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="8" rx="1.2" stroke="${color}" stroke-width="1.4" fill="#061227"/>
+        <rect x="13" y="2" width="9" height="8" rx="1.2" stroke="#38bdf8" stroke-width="1.4" fill="#061227"/>
+        <path d="M4.5 8V6M6.8 8V4.5M9 8V5.5" stroke="#34d399" stroke-width="1.3"/>
+        <path d="M15 7.5l2-2.5 2 1.8 1.5-2" stroke="#6ee7b7" stroke-width="1.2"/>
+        <rect x="6" y="12" width="12" height="2.2" rx="1" fill="${color}"/>
+      </svg>`;
+  }
 }
 
 export class UIController {
@@ -89,6 +167,7 @@ export class UIController {
   private elToastContainer = byId<HTMLElement>('toast-container');
   private elMarketModal = byId<HTMLElement>('market-modal');
   private elMarketGrid = byId<HTMLElement>('market-grid');
+  private elCompanyDot = byId<HTMLElement>('company-alert-dot');
   private btnMarket = byId<HTMLButtonElement>('btn-market');
   private btnCloseMarket = byId<HTMLButtonElement>('btn-close-market');
   private btnSpeed = byId<HTMLButtonElement>('btn-speed');
@@ -143,6 +222,9 @@ export class UIController {
     if (def.revealsStealth) extras.push('Reveals Stealth');
     if (def.intelBonus > 0) extras.push(`+$${def.intelBonus} Intel`);
     if (def.shieldRegen > 0) extras.push(`+${def.shieldRegen} Shield/s`);
+    if (def.fireRateAura > 0) extras.push(`+${Math.round(def.fireRateAura * 100)}% Aura Rate`);
+    if (def.passiveIntelPerSec > 0) extras.push(`+${def.passiveIntelPerSec} IOC/s`);
+    if (def.ddosDamageMult > 1.2) extras.push(`${def.ddosDamageMult}x vs DDoS`);
 
     this.elTooltip.hidden = false;
     this.elTooltip.innerHTML = `
@@ -170,7 +252,7 @@ export class UIController {
       this.elModePill.classList.remove('mode-deploy');
       this.elModePill.classList.add('mode-zap');
       this.elModePill.style.borderColor = '';
-      this.elModePillText.textContent = '⚡ ZAP MODE — Click red threats';
+      this.elModePillText.textContent = '⚡ ZAP MODE — Click hostile packets';
       this.btnCancelDeploy.hidden = true;
       this.canvas.style.cursor = 'crosshair';
       return;
@@ -180,7 +262,7 @@ export class UIController {
     this.elModePill.classList.remove('mode-zap');
     this.elModePill.classList.add('mode-deploy');
     this.elModePill.style.borderColor = def.color;
-    this.elModePillText.textContent = `🛡 DEPLOYING ${def.shortName.toUpperCase()} — Click lane (Shift to multi-place, Esc to cancel)`;
+    this.elModePillText.textContent = `🛡 DEPLOYING ${def.shortName.toUpperCase()} — Click DMZ/Core lane (Shift multi-place, Esc cancel)`;
     this.btnCancelDeploy.hidden = false;
     this.canvas.style.cursor = 'cell';
   }
@@ -193,18 +275,20 @@ export class UIController {
     this.elStatusTicker.hidden = false;
     const state = this.engine.state;
     let tip =
-      'Click red threats to zap for instant bounty cash · Press 1–5 to deploy defenses (hold Shift to multi-place).';
+      'Click hostile packets to drop for bounty · Press 1–7 to deploy network hardware · Manage HQ, Certs & VC in Company tab.';
     if (state.towers.length === 0 && state.cash >= TOWER_DEFS.firewall.cost) {
       tip =
-        'TIP: Press [1] to deploy a Packet Filter Firewall near the fiber lanes — returns to Zap Mode automatically after placing.';
+        'TIP: Press [1] to mount a Packet Filter Firewall in DMZ Scrubbing — returns to Zap Mode automatically.';
+    } else if (state.pendingDecision) {
+      tip = `BOARD MEMO: "${state.pendingDecision.title}" awaits your CEO decision in the Company tab!`;
     } else if (state.towers.length > 0 && state.activeContracts.length === 1) {
       const check = canSignContract(state, 'fintech_startup');
       tip = check.ok
-        ? 'READY: Click the glowing NovaPay FinTech bay on the right (or Contracts tab) to open a 3rd fiber lane!'
-        : 'TIP: Save $650 to sign NovaPay FinTech, or hire a Junior SOC Analyst in the Staff tab to auto-zap threats.';
+        ? 'READY: Click the glowing FinTech Payments bay on the right (or Clients tab) to open VLAN-20!'
+        : `TIP: Save $${formatMoney(CONTRACT_DEFS.fintech_startup.signCost)} for FinTech Payments, or upgrade your HQ in the Company tab.`;
     } else if (state.activeContracts.length >= 2 && state.unlockedTech.length === 0) {
       tip =
-        'TIP: Hover any tower to inspect its range ring · Spend IOC Intel in R&D Tech to unlock Zero-Day Signatures.';
+        'TIP: Deploy a SIEM/SOAR [7] to boost nearby appliances +22% fire rate & passively farm IOC for R&D Tech!';
     }
 
     if (tip !== this.lastTickerText) {
@@ -252,7 +336,6 @@ export class UIController {
         const res = this.engine.placeTower(placing, worldPos);
         if (res.ok && res.tower) {
           this.interaction.selectedTowerId = res.tower.id;
-          // Auto-return to Zap/Select mode by default; hold Shift for multi-placement!
           const nextCost = getTowerCost(
             placing,
             this.engine.state.towers.filter((t) => t.type === placing).length
@@ -271,7 +354,6 @@ export class UIController {
         return;
       }
 
-      // Check if clicking an existing tower to inspect/upgrade
       const clickedTower = this.renderer.findHoveredTower(worldPos, this.engine.state.towers);
       if (clickedTower) {
         this.interaction.selectedTowerId = clickedTower.id;
@@ -280,7 +362,6 @@ export class UIController {
         return;
       }
 
-      // Check if clicking a locked expansion bay on the right
       const clickedBay = this.renderer.findLockedBayAt(worldPos, this.engine.state);
       if (clickedBay) {
         const check = canSignContract(this.engine.state, clickedBay);
@@ -294,7 +375,6 @@ export class UIController {
         return;
       }
 
-      // Otherwise: manual zap!
       this.interaction.selectedTowerId = null;
       this.syncStatusTicker();
       this.renderInspector(true);
@@ -472,12 +552,13 @@ export class UIController {
     const state = this.engine.state;
     const valuation = calculateValuation(state);
     const tier = getCompanyTier(valuation);
-    const income = estimateIncomePerSec(state);
+    const netProfit = getNetProfitPerSec(state);
     const ipoTarget = getIpoThreshold(state.prestigeCount);
     const ipoPct = Math.min(100, Math.round((valuation / ipoTarget) * 100));
 
     this.elCash.textContent = `$${formatMoney(state.cash)}`;
-    this.elIncome.textContent = `+$${formatMoney(income)}/s`;
+    this.elIncome.textContent = `${netProfit >= 0 ? '+' : '-'}$${formatMoney(Math.abs(netProfit))}/s`;
+    this.elIncome.classList.toggle('stat-danger', netProfit < 0);
     this.elIntel.textContent = `${Math.floor(state.intelPoints)} IOC`;
     this.elSla.textContent = `${state.slaUptime.toFixed(1)}%`;
     this.elSla.classList.toggle('stat-danger', state.slaUptime < 65);
@@ -489,6 +570,8 @@ export class UIController {
     this.elTierBadge.style.borderColor = tier.badgeColor;
     this.elTierBadge.style.color = tier.badgeColor;
     this.elWave.textContent = `W${state.wave}`;
+
+    this.elCompanyDot.hidden = !state.pendingDecision;
 
     if (state.comboCount >= 2) {
       this.elCombo.hidden = false;
@@ -547,7 +630,7 @@ export class UIController {
         >
           <div class="tower-card-top">
             <span class="hotkey">[${def.hotkey}]</span>
-            <span class="tower-dot" style="background:${def.color}"></span>
+            ${getHardwareSvg(type, def.color)}
             <span class="tower-name">${def.shortName}</span>
           </div>
           <div class="tower-role">${def.roleTag}</div>
@@ -584,28 +667,29 @@ export class UIController {
     const stats = getEffectiveTowerStats(tower, this.engine.state);
     const upgCost = getTowerUpgradeCost(tower);
     const sellVal = getTowerSellValue(tower);
-    const canUpg = tower.level < 8 && this.engine.state.cash >= upgCost;
+    const canUpg = tower.level < MAX_TOWER_LEVEL && this.engine.state.cash >= upgCost;
 
-    const sig = `${tower.id}:${tower.level}:${stats.damage}:${tower.kills}:${canUpg ? 1 : 0}`;
+    const sig = `${tower.id}:${tower.level}:${stats.damage}:${stats.fireRate}:${stats.siemBuffed ? 1 : 0}:${tower.kills}:${canUpg ? 1 : 0}`;
     if (!force && sig === this.lastInspectorSignature) return;
     this.lastInspectorSignature = sig;
 
     this.elInspector.hidden = false;
     this.elInspector.innerHTML = `
       <div class="inspector-head">
-        <span class="tower-dot" style="background:${def.color}"></span>
+        ${getHardwareSvg(tower.type, def.color)}
         <strong>${def.name}</strong>
-        <span class="pill">Lv.${tower.level}</span>
+        <span class="pill">Lv.${tower.level}/${MAX_TOWER_LEVEL}</span>
+        ${stats.siemBuffed ? '<span class="pill pill-cyan">⚡+22%</span>' : ''}
       </div>
       <div class="inspector-metrics">
         <span>DMG ${stats.damage}</span>
         <span>RNG ${stats.range}</span>
         <span>RATE ${stats.fireRate}/s</span>
-        <span>KILLS ${tower.kills}</span>
+        ${stats.passiveIntelPerSec > 0 ? `<span>+${stats.passiveIntelPerSec} IOC/s</span>` : `<span>KILLS ${tower.kills}</span>`}
       </div>
       <div class="inspector-actions">
         <button id="btn-upg-tower" class="btn-primary" ${canUpg ? '' : 'disabled'}>
-          ${tower.level >= 8 ? 'MAX LEVEL' : `Upgrade $${formatMoney(upgCost)}`}
+          ${tower.level >= MAX_TOWER_LEVEL ? `MAX LV.${MAX_TOWER_LEVEL}` : `Upgrade $${formatMoney(upgCost)}`}
         </button>
         <button id="btn-sell-tower" class="btn-danger-outline">Sell +$${formatMoney(sellVal)}</button>
       </div>
@@ -634,6 +718,8 @@ export class UIController {
       this.renderStaffPanel(force);
     } else if (this.activeTab === 'tech') {
       this.renderTechPanel(force);
+    } else if (this.activeTab === 'company') {
+      this.renderCompanyPanel(force);
     } else {
       this.renderIpoPanel(force);
     }
@@ -641,24 +727,32 @@ export class UIController {
 
   private buildContractCardsHtml(): string {
     const state = this.engine.state;
-    return CONTRACT_ORDER.map((cid) => {
+    const hq = getHqStage(state.hqStage);
+    const header = `
+      <div class="panel-summary-strip">
+        <span>Active SLAs: <strong>${state.activeContracts.length} / ${hq.maxContracts}</strong></span>
+        <span>HQ: <strong>${hq.name}</strong></span>
+      </div>
+    `;
+    const cards = CONTRACT_ORDER.map((cid) => {
       const def = CONTRACT_DEFS[cid];
       const active = state.activeContracts.includes(cid);
       const check = canSignContract(state, cid);
+      const certNote = def.requiredCert ? ` · ${COMPLIANCE_CERTS[def.requiredCert].name}` : '';
       return `
         <div class="card ${active ? 'card-active' : ''}">
           <div class="card-head">
             <div>
               <div class="card-title" style="color:${def.color}">${def.name}</div>
-              <div class="card-sub">${def.sector}</div>
+              <div class="card-sub">${def.sector} · ${def.vlanTag} (${def.cidr})</div>
             </div>
-            <span class="pill ${active ? 'pill-green' : ''}">${active ? 'ACTIVE' : `Tier ${def.tierRequired}+`}</span>
+            <span class="pill ${active ? 'pill-green' : ''}">${active ? 'ACTIVE' : `T${def.tierRequired}+`}</span>
           </div>
           <p class="card-desc">${def.description}</p>
           <div class="card-stats">
-            <span>+$${def.retainerPerSec}/s retainer</span>
+            <span>+$${def.retainerPerSec}/s</span>
             <span>+$${def.packetPayout}/pkt</span>
-            <span>Shield ${def.maxShield}</span>
+            <span>SHD ${def.maxShield}${certNote}</span>
           </div>
           ${
             active
@@ -670,15 +764,19 @@ export class UIController {
         </div>
       `;
     }).join('');
+    return header + cards;
   }
 
   private getContractsSignature(): string {
     const state = this.engine.state;
-    return CONTRACT_ORDER.map((cid) => {
-      const active = state.activeContracts.includes(cid) ? 'A' : 'N';
-      const check = canSignContract(state, cid);
-      return `${cid}:${active}:${check.ok ? '1' : check.reason ?? '0'}`;
-    }).join('|');
+    return (
+      `${state.hqStage}|${state.complianceCerts.join(',')}|` +
+      CONTRACT_ORDER.map((cid) => {
+        const active = state.activeContracts.includes(cid) ? 'A' : 'N';
+        const check = canSignContract(state, cid);
+        return `${cid}:${active}:${check.ok ? '1' : check.reason ?? '0'}`;
+      }).join('|')
+    );
   }
 
   private renderContractsPanel(force: boolean): void {
@@ -714,40 +812,62 @@ export class UIController {
 
   private renderStaffPanel(force: boolean): void {
     const state = this.engine.state;
+    const hq = getHqStage(state.hqStage);
+    const totalStaff = getTotalStaffCount(state.staff);
+    const burn = getTotalBurnPerSec(state);
+
     const sig =
-      'staff|' +
+      `staff|${state.hqStage}:${totalStaff}:${Math.round(burn)}|` +
       STAFF_ORDER.map((role) => {
         const lvl = state.staff[role];
         const cost = getStaffCost(role, lvl);
-        const canAfford = lvl < STAFF_DEFS[role].maxLevel && state.cash >= cost ? '1' : '0';
+        const canAfford =
+          lvl < STAFF_DEFS[role].maxLevel && totalStaff < hq.maxStaffTotal && state.cash >= cost
+            ? '1'
+            : '0';
         return `${role}:${lvl}:${canAfford}`;
       }).join('|');
 
     if (!force && sig === this.lastPanelSignature) return;
     this.lastPanelSignature = sig;
 
-    this.elPanelBody.innerHTML = STAFF_ORDER.map((role) => {
+    const header = `
+      <div class="panel-summary-strip">
+        <span>HQ Seats: <strong>${totalStaff} / ${hq.maxStaffTotal}</strong></span>
+        <span>OpEx Burn: <strong class="val-warn">-$${burn.toFixed(1)}/s</strong></span>
+      </div>
+    `;
+
+    const cards = STAFF_ORDER.map((role) => {
       const def = STAFF_DEFS[role];
       const lvl = state.staff[role];
       const cost = getStaffCost(role, lvl);
       const maxed = lvl >= def.maxLevel;
-      const canAfford = !maxed && state.cash >= cost;
+      const hqFull = totalStaff >= hq.maxStaffTotal;
+      const canAfford = !maxed && !hqFull && state.cash >= cost;
+      const btnText = maxed
+        ? 'MAX ROLE HEADCOUNT'
+        : hqFull
+          ? 'UPGRADE HQ FOR SEATS'
+          : `Hire / Train ($${formatMoney(cost)})`;
       return `
         <div class="card">
           <div class="card-head">
             <div>
               <div class="card-title" style="color:${def.color}">${def.name}</div>
-              <div class="card-sub">${def.effectPerLevel}</div>
+              <div class="card-sub">${def.effectPerLevel} · -$${def.salaryPerSec}/s</div>
             </div>
             <span class="pill">${lvl} / ${def.maxLevel}</span>
           </div>
           <p class="card-desc">${def.summary}</p>
           <button class="btn-action" data-hire-staff="${role}" ${canAfford ? '' : 'disabled'}>
-            ${maxed ? 'MAX HEADCOUNT' : `Hire / Train ($${formatMoney(cost)})`}
+            ${btnText}
           </button>
         </div>
       `;
     }).join('');
+
+    this.elPanelBody.innerHTML = header + cards;
 
     this.elPanelBody.querySelectorAll<HTMLButtonElement>('[data-hire-staff]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -773,7 +893,14 @@ export class UIController {
     if (!force && sig === this.lastPanelSignature) return;
     this.lastPanelSignature = sig;
 
-    this.elPanelBody.innerHTML = TECH_ORDER.map((techId) => {
+    const header = `
+      <div class="panel-summary-strip">
+        <span>R&amp;D Deployed: <strong>${state.unlockedTech.length} / ${TECH_ORDER.length}</strong></span>
+        <span>Available IOC: <strong class="val-purple">${Math.floor(state.intelPoints)}</strong></span>
+      </div>
+    `;
+
+    const cards = TECH_ORDER.map((techId) => {
       const def = TECH_DEFS[techId];
       const unlocked = hasTech(state, techId);
       const check = canUnlockTech(state, techId);
@@ -796,6 +923,8 @@ export class UIController {
       `;
     }).join('');
 
+    this.elPanelBody.innerHTML = header + cards;
+
     this.elPanelBody.querySelectorAll<HTMLButtonElement>('[data-unlock-tech]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const techId = btn.dataset.unlockTech as TechId | undefined;
@@ -807,17 +936,219 @@ export class UIController {
     });
   }
 
+  private renderCompanyPanel(force: boolean): void {
+    const state = this.engine.state;
+    const valuation = calculateValuation(state);
+    const revPerSec = estimateIncomePerSec(state);
+    const burnPerSec = getTotalBurnPerSec(state);
+    const netPerSec = revPerSec - burnPerSec;
+    const hq = getHqStage(state.hqStage);
+    const nextHq = getNextHqStage(state.hqStage);
+    const hqCheck = canUpgradeHq(state);
+    const equityBonus = getFounderEquityBonus(state.founderEquity);
+    const isBootstrapped = state.fundingRoundsRaised.length === 0;
+
+    const sig = [
+      'company',
+      state.hqStage,
+      hqCheck.ok ? '1' : '0',
+      state.founderEquity,
+      state.fundingRoundsRaised.join(','),
+      state.complianceCerts.join(','),
+      state.pendingDecision?.id ?? 'none',
+      Math.round(revPerSec),
+      Math.round(burnPerSec),
+      Math.round(valuation / 200),
+      Math.floor(state.cash / 100),
+    ].join('|');
+
+    if (!force && sig === this.lastPanelSignature) return;
+    this.lastPanelSignature = sig;
+
+    const decisionHtml = state.pendingDecision
+      ? `
+        <div class="card card-decision">
+          <div class="card-head">
+            <div>
+              <div class="card-title" style="color:#fbbf24">${state.pendingDecision.title}</div>
+              <div class="card-sub">${state.pendingDecision.category} · EXECUTIVE ACTION</div>
+            </div>
+            <span class="pill pill-amber">BOARD</span>
+          </div>
+          <p class="card-desc">${state.pendingDecision.prompt}</p>
+          <div class="decision-actions">
+            ${state.pendingDecision.options
+              .map((opt) => {
+                const canAfford = opt.cashDelta >= 0 || state.cash >= Math.abs(opt.cashDelta);
+                return `
+                  <button class="btn-decision" data-decision-opt="${opt.id}" ${canAfford ? '' : 'disabled'}>
+                    <strong>${opt.label}</strong>
+                    <span>${opt.summary}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+    const certsHtml = COMPLIANCE_CERT_ORDER.map((certId) => {
+      const def = COMPLIANCE_CERTS[certId];
+      const owned = hasComplianceCert(state, certId);
+      const check = canEarnComplianceCert(state, certId);
+      return `
+        <div class="sub-item ${owned ? 'sub-item-done' : ''}">
+          <div class="sub-item-top">
+            <strong>${def.name}</strong>
+            <span class="pill ${owned ? 'pill-green' : ''}">${owned ? 'CERTIFIED' : `+$${formatMoney(def.cashCost).replace(/^/, '')}`}</span>
+          </div>
+          <div class="sub-item-desc">${def.unlocksNote} · +${def.repBonus}% Rep · +${Math.round(def.valuationBonus * 100)}% Val</div>
+          ${
+            owned
+              ? ''
+              : `<button class="btn-mini" data-earn-cert="${certId}" ${check.ok ? '' : 'disabled'}>
+                   ${check.ok ? `Audit & Certify ($${formatMoney(def.cashCost)})` : check.reason}
+                 </button>`
+          }
+        </div>
+      `;
+    }).join('');
+
+    const fundingHtml = FUNDING_ROUND_ORDER.map((roundId) => {
+      const def = FUNDING_ROUNDS[roundId];
+      const raised = state.fundingRoundsRaised.includes(roundId);
+      const check = canRaiseFundingRound(state, roundId);
+      return `
+        <div class="sub-item ${raised ? 'sub-item-done' : ''}">
+          <div class="sub-item-top">
+            <strong>${def.name} <span class="muted-tag">(${def.investorTag})</span></strong>
+            <span class="pill ${raised ? 'pill-green' : ''}">${raised ? 'CLOSED' : `-${def.equityDilution}% EQ`}</span>
+          </div>
+          <div class="sub-item-desc">+$${formatMoney(def.cashInjection)} capital · Min Val $${formatMoney(def.minValuation)}</div>
+          ${
+            raised
+              ? ''
+              : `<button class="btn-mini" data-raise-round="${roundId}" ${check.ok ? '' : 'disabled'}>
+                   ${check.ok ? `Raise +$${formatMoney(def.cashInjection)} (-${def.equityDilution}% Equity)` : check.reason}
+                 </button>`
+          }
+        </div>
+      `;
+    }).join('');
+
+    this.elPanelBody.innerHTML = `
+      ${decisionHtml}
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title" style="color:#38bdf8">Startup Financials</div>
+          <span class="pill ${isBootstrapped ? 'pill-green' : 'pill-amber'}">${isBootstrapped ? 'BOOTSTRAPPED 100%' : `EQUITY ${state.founderEquity}%`}</span>
+        </div>
+        <div class="telemetry-grid">
+          <div><span>Revenue / s</span><strong class="val-green">+$${formatMoney(revPerSec)}/s</strong></div>
+          <div><span>Payroll &amp; HQ Burn</span><strong class="val-warn">-$${burnPerSec.toFixed(1)}/s</strong></div>
+          <div><span>Net Profit / s</span><strong class="${netPerSec >= 0 ? 'val-cyan' : 'stat-danger'}">${netPerSec >= 0 ? '+' : '-'}$${formatMoney(Math.abs(netPerSec))}/s</strong></div>
+          <div><span>IPO Equity Bonus</span><strong class="val-gold">+${equityBonus.toFixed(2)}x</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title" style="color:#34d399">HQ: ${hq.name}</div>
+            <div class="card-sub">Stage ${hq.level + 1}/5 · Rent -$${hq.rentPerSec}/s · -${Math.round(hq.slaResilience * 100)}% Breach SLA</div>
+          </div>
+          <span class="pill">${hq.maxStaffTotal} Seats</span>
+        </div>
+        <p class="card-desc">${hq.description}</p>
+        <div class="card-stats">
+          <span>Max Staff: ${hq.maxStaffTotal}</span>
+          <span>Max SLAs: ${hq.maxContracts}</span>
+          <span>Resilience: +${Math.round(hq.slaResilience * 100)}%</span>
+        </div>
+        ${
+          nextHq
+            ? `<button id="btn-upgrade-hq" class="btn-action" ${hqCheck.ok ? '' : 'disabled'}>
+                 ${hqCheck.ok ? `Upgrade to ${nextHq.name} ($${formatMoney(nextHq.cost)})` : `${nextHq.name}: ${hqCheck.reason}`}
+               </button>`
+            : '<div class="pill pill-green" style="text-align:center;width:100%">GLOBAL HQ MAXED</div>'
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title" style="color:#c084fc">Compliance Certifications</div>
+          <span class="pill">${state.complianceCerts.length}/${COMPLIANCE_CERT_ORDER.length}</span>
+        </div>
+        <div class="sub-list">${certsHtml}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title" style="color:#facc15">VC Funding Rounds</div>
+          <span class="pill">Optional</span>
+        </div>
+        <p class="card-desc">Raise venture capital for fast expansion, or stay 100% Bootstrapped for maximum Founder IPO multiplier.</p>
+        <div class="sub-list">${fundingHtml}</div>
+      </div>
+    `;
+
+    this.elPanelBody.querySelector('#btn-upgrade-hq')?.addEventListener('click', () => {
+      const res = this.engine.upgradeHq();
+      if (!res.ok && res.reason) this.showToast(res.reason, 'warn');
+      this.renderActivePanel(true);
+    });
+
+    this.elPanelBody.querySelectorAll<HTMLButtonElement>('[data-decision-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const opt = btn.dataset.decisionOpt as 'a' | 'b' | undefined;
+        if (!opt) return;
+        const res = this.engine.resolveBoardDecision(opt);
+        if (!res.ok && res.reason) this.showToast(res.reason, 'warn');
+        this.syncStatusTicker();
+        this.renderActivePanel(true);
+      });
+    });
+
+    this.elPanelBody.querySelectorAll<HTMLButtonElement>('[data-earn-cert]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const certId = btn.dataset.earnCert as ComplianceCertId | undefined;
+        if (!certId) return;
+        const res = this.engine.earnComplianceCert(certId);
+        if (!res.ok && res.reason) this.showToast(res.reason, 'warn');
+        this.renderActivePanel(true);
+      });
+    });
+
+    this.elPanelBody.querySelectorAll<HTMLButtonElement>('[data-raise-round]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const roundId = btn.dataset.raiseRound as FundingRoundId | undefined;
+        if (!roundId) return;
+        const res = this.engine.raiseFundingRound(roundId);
+        if (!res.ok && res.reason) this.showToast(res.reason, 'warn');
+        this.renderActivePanel(true);
+      });
+    });
+  }
+
   private renderIpoPanel(force: boolean): void {
     const state = this.engine.state;
     const valuation = calculateValuation(state);
     const ipoTarget = getIpoThreshold(state.prestigeCount);
     const ipoPct = Math.min(100, Math.round((valuation / ipoTarget) * 100));
-    const nextMult = getNextPrestigeMultiplier(state.prestigeMultiplier, valuation, state.prestigeCount);
+    const nextMult = getNextPrestigeMultiplier(
+      state.prestigeMultiplier,
+      valuation,
+      state.prestigeCount,
+      state.founderEquity
+    );
+    const equityBonus = getFounderEquityBonus(state.founderEquity);
     const regionCost = getRegionExpansionCost(state.regionsUnlocked);
     const canExpand = state.cash >= regionCost;
     const canIpo = valuation >= ipoTarget;
 
-    const sig = `ipo|${state.regionsUnlocked}:${canExpand ? 1 : 0}:${ipoPct}:${canIpo ? 1 : 0}:${state.stats.threatsBlocked}:${state.stats.packetsDelivered}:${Math.round(valuation / 100)}`;
+    const sig = `ipo|${state.regionsUnlocked}:${canExpand ? 1 : 0}:${ipoPct}:${canIpo ? 1 : 0}:${state.founderEquity}:${state.stats.threatsBlocked}:${state.stats.packetsDelivered}:${Math.round(valuation / 200)}`;
     if (!force && sig === this.lastPanelSignature) return;
     this.lastPanelSignature = sig;
 
@@ -827,7 +1158,7 @@ export class UIController {
           <div class="card-title" style="color:#38bdf8">Global Region Expansion</div>
           <span class="pill">Regions: ${state.regionsUnlocked}</span>
         </div>
-        <p class="card-desc">Launch an additional sovereign SOC region. Permanently adds +25% revenue and +35% company valuation for this run.</p>
+        <p class="card-desc">Launch an additional sovereign SOC PoP. Permanently adds +22% revenue and +30% company valuation for this run.</p>
         <button id="btn-expand-region" class="btn-action" ${canExpand ? '' : 'disabled'}>
           Launch Region #${state.regionsUnlocked + 1} ($${formatMoney(regionCost)})
         </button>
@@ -835,10 +1166,10 @@ export class UIController {
 
       <div class="card">
         <div class="card-head">
-          <div class="card-title" style="color:#facc15">IPO & Prestige Scaling</div>
+          <div class="card-title" style="color:#facc15">Sovereign IPO &amp; Prestige</div>
           <span class="pill">IPOs: ${state.prestigeCount} (${state.prestigeMultiplier.toFixed(2)}x)</span>
         </div>
-        <p class="card-desc">Take your cybersecurity startup public! Resets network & contracts into a Series-A super-run with a permanent Valuation & Revenue Multiplier.</p>
+        <p class="card-desc">Take your cybersecurity carrier public! Higher Founder Equity (${state.founderEquity}%) adds a <strong>+${equityBonus.toFixed(2)}x</strong> Founder Score Bonus to your permanent multiplier.</p>
         <div class="progress-wrap">
           <div class="progress-label">
             <span>Valuation: $${formatMoney(valuation)}</span>
@@ -860,9 +1191,9 @@ export class UIController {
         <div class="telemetry-grid">
           <div><span>Threats Blocked</span><strong>${state.stats.threatsBlocked}</strong></div>
           <div><span>Manual Zaps</span><strong>${state.stats.manualZaps}</strong></div>
-          <div><span>Packets Cleared</span><strong>${state.stats.packetsDelivered}</strong></div>
+          <div><span>TLS Delivered</span><strong>${state.stats.packetsDelivered}</strong></div>
           <div><span>Bosses Survived</span><strong>${state.stats.bossesSurvived}</strong></div>
-          <div><span>Peak Income/s</span><strong>$${formatMoney(state.stats.peakIncomePerSec)}</strong></div>
+          <div><span>HQ Stage</span><strong>${HQ_STAGES[state.hqStage].level + 1} / 5</strong></div>
           <div><span>Total Revenue</span><strong>$${formatMoney(state.stats.totalCashEarned)}</strong></div>
         </div>
       </div>
@@ -876,7 +1207,7 @@ export class UIController {
 
     this.elPanelBody.querySelector('#btn-trigger-ipo')?.addEventListener('click', () => {
       const ok = window.confirm(
-        `Complete IPO and launch a fresh run with permanent ${nextMult.toFixed(2)}x Valuation & Revenue Multiplier?`
+        `Complete Sovereign IPO (${state.founderEquity}% Equity) and launch a fresh run with permanent ${nextMult.toFixed(2)}x Valuation & Revenue Multiplier?`
       );
       if (!ok) return;
       const res = this.engine.triggerIpoPrestige();

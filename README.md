@@ -1,6 +1,6 @@
 # PacketStorm
 
-Build-your-own cyber-defense startup tycoon and real-time packet-triage arcade game.
+Build-your-own cyber-defense startup tycoon and real-time network hardware defense game.
 
 **[Launch Live App](https://thesamuraisteve.github.io/packetstorm/)** · [Report a Bug](https://github.com/thesamuraisteve/packetstorm/issues) · [MIT License](LICENSE) · Zero Runtime Dependencies
 
@@ -52,24 +52,33 @@ You have **three easy ways** to fix this:
 </details>
 
 <details>
-<summary><strong>Key Features</strong></summary>
+<summary><strong>Key Features — Network Hardware, Progression &amp; Startup Tycoon</strong></summary>
 
-- Run a cybersecurity startup from garage SOC to enterprise MSSP while defending live network pipelines from DDoS, ransomware, SQLi, and zero-day waves.
-- Click, classify, and quarantine live incoming packets before they breach your SLA.
-- Hire SOC analysts, deploy WAF/IDS appliances, sign enterprise contracts, and track burn rate, MRR, and uptime.
-- Zero runtime dependencies, strict TypeScript, local save persistence, and automated unit tests.
+- **7 Authentic Network Defense Appliances (`[1]`–`[7]`, `Lv.1 → Lv.5`):**
+  1. **Packet Filter Firewall** — 1U rackmount L4 filter with twin SFP+ jacks and scan pulse
+  2. **DPI IDS Appliance** — Optical deep-packet tap with live oscilloscope trace; exposes stealth Zero-Days & slows threats
+  3. **Honeypot Decoy Rack** — Twin-blade bait server with database emblem & lure arcs; diverts threats for cash & IOC intel
+  4. **WAF Burst Scrubber** — Dual-fan reverse-proxy load balancer emitting radial L7 shockwaves
+  5. **Quantum Zero-Trust Core** — Cryogenic hex server tower with rotating fiber coils & server shield regeneration
+  6. **BGP Anycast Scrubbing Node** — Carrier border router with BGP LED matrix that slows & diverts DDoS floods across fiber links
+  7. **SIEM / SOAR Orchestrator** — Dual-screen SOC console buffing nearby appliances (+22% fire rate), exposing stealth threats, and passively farming IOC Intel
+- **Real Network Topology & Live NetFlow / Syslog:** 4 VLAN/CIDR regions (`IXP EDGE`, `DMZ SCRUBBING`, `CORE ROUTING`, `CLIENT DATACENTERS`), BGP carrier routers, blinking datacenter server racks, distinct vector packet frames (TCP/TLS, SYN-Burst, Encrypted Padlock Ransomware, `<>` SQLi, Ghosted Hex Zero-Day, Multi-Segment APT C2 Carriers), Live Cyber Incident alerts, and a live NetFlow/Syslog event ticker.
+- **6 Company Tiers & 8 Enterprise Client SLAs:** Scale deliberately from `T1: Garage MSP` → `T2: Boutique SOC` → `T3: Regional MSSP` → `T4: Enterprise MDR` → `T5: Global Threat-Intel Carrier` → `T6: Sovereign Cyber-Defense IPO` across 8 clients (Local Cafe, FinTech Payments, Regional Bank, Metro Hospital EMR, Cloud SaaS Unicorn, Hyperscaler IaaS, Tier-1 Telecom IXP, Sovereign Stock Exchange).
+- **Company Building Tycoon (`Company` tab):** Upgrade HQ stages (`Garage Desk` → `Global 24/7 Follow-the-Sun SOC`), track live Revenue/Burn/Net Profit/Founder Equity, raise optional VC rounds (`Seed`–`Series C`) or stay 100% Bootstrapped for a higher Founder IPO multiplier, pass Compliance Certifications (`SOC 2 Type II`, `ISO 27001`, `FedRAMP Ready`), and make periodic Executive / Board Decisions.
+- **6 Staff Roles & 10 Real-World R&D Upgrades:** Hire SOC Tier-1 Analysts, Incident Responders, Malware Reverse Engineers, Threat Hunters, Principal Network Architects, and a CISO; research `eBPF XDP Kernel Filter`, `BGP Flowspec`, `TLS 1.3 Deep Inspection`, `mTLS Zero-Trust Mesh`, `Automated SOAR Playbooks`, `Dual-ISP Failover`, `Hardware HSM Signing`, `Global Threat-Intel Exchange`, `SOC 2 Type II Compliance`, and `ISO 27001 Enterprise Trust`.
 
 </details>
 
 <details>
-<summary><strong>Controls & Development Scripts</strong></summary>
+<summary><strong>Controls &amp; Development Scripts</strong></summary>
 
-- Click incoming hostile packets to drop/quarantine them, or let clean traffic pass through to earn revenue.
-- Upgrade firewall capacity, hire automated triage analysts, and take on higher-tier enterprise contracts between waves.
+- Click hostile packets to zap/drop them for combo bounties, or let green TLS frames pass to earn client revenue.
+- Press `1`–`7` to deploy network appliances (`Shift+Click` to multi-place, `Esc` to cancel), `Space` to pause, `F` for `2x` speed, `M` to mute, and `C` to open the Client SLA Market.
 
 ```bash
+npm run typecheck  # Strict TypeScript verification
 npm run build      # Bundle browser build to assets/app.js
-npm test           # Run economy and wave simulation tests
+npm test           # Run economy, engine, company, wave & storage unit tests
 ```
 
 </details>
