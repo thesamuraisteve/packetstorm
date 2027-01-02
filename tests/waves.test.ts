@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   createBossEvent,
+  createCyberIncident,
   getScaledThreatStats,
   getTotalThreatWeight,
   getWaveSpawnProfile,
   pickThreatKind,
 } from '../src/waves';
 
-describe('Wave & Boss Crisis Generator', () => {
+describe('Wave, Boss Crisis & Cyber Incident Generator', () => {
   it('increases threat intensity as wave and active contracts scale', () => {
     const early = getWaveSpawnProfile(1, ['local_cafe'], null);
     const mid = getWaveSpawnProfile(5, ['local_cafe', 'fintech_startup', 'regional_bank'], null);
@@ -33,6 +34,17 @@ describe('Wave & Boss Crisis Generator', () => {
     const ransomProfile = getWaveSpawnProfile(4, ['local_cafe', 'regional_bank'], ransomBoss);
     expect(ransomProfile.weights.ransomware).toBeGreaterThan(normal.weights.ransomware);
     expect(ransomBoss.rewardCash).toBeGreaterThan(ddosBoss.rewardCash);
+  });
+
+  it('applies Live Cyber Incident modifiers to spawn weights and traffic pacing', () => {
+    const normal = getWaveSpawnProfile(2, ['local_cafe'], null, null);
+    const cveSurge = createCyberIncident(4, 'zero_day_cve_surge', () => 0.5);
+    const cveProfile = getWaveSpawnProfile(2, ['local_cafe'], null, cveSurge);
+    expect(cveProfile.weights.zeroday).toBeGreaterThan(normal.weights.zeroday);
+
+    const reroute = createCyberIncident(2, 'carrier_fiber_reroute', () => 0.5);
+    const rerouteProfile = getWaveSpawnProfile(2, ['local_cafe'], null, reroute);
+    expect(rerouteProfile.legitInterval).toBeLessThan(normal.legitInterval);
   });
 
   it('deterministically picks threats according to weights and scales boss stats', () => {

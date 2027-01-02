@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="author" content="Steve (@thesamuraisteve)" />
+    <meta name="author" content="Steve (@thesamuraisteve)" />
     <title>packetstorm — Cyber-Defense Startup Tycoon</title>
     <meta
       name="description"
-      content="Scale your cybersecurity SOC startup from a Garage MSP to Global Sovereign Defense in real-time neon network combat."
+      content="Scale your cybersecurity SOC startup from a Garage MSP to Sovereign Cyber-Defense IPO with authentic network hardware and company building."
     />
     <link rel="stylesheet" href="./assets/style.css" />
   </head>
@@ -26,11 +26,11 @@
         <div class="telemetry-bar">
           <div class="metric">
             <span class="metric-label">CASH</span>
-            <span id="hud-cash" class="metric-val val-green">$500</span>
+            <span id="hud-cash" class="metric-val val-green">$450</span>
           </div>
           <div class="metric">
-            <span class="metric-label">INCOME</span>
-            <span id="hud-income" class="metric-val val-cyan">+$12/s</span>
+            <span class="metric-label">NET/S</span>
+            <span id="hud-income" class="metric-val val-cyan">+$9/s</span>
           </div>
           <div class="metric">
             <span class="metric-label">INTEL</span>
@@ -47,8 +47,8 @@
           <div class="metric metric-ipo">
             <span class="metric-label">VAL / IPO</span>
             <div class="ipo-mini-row">
-              <span id="hud-valuation" class="metric-val val-gold">$2,200</span>
-              <span id="hud-ipo-pct" class="ipo-mini-pct">1%</span>
+              <span id="hud-valuation" class="metric-val val-gold">$1,600</span>
+              <span id="hud-ipo-pct" class="ipo-mini-pct">0%</span>
             </div>
             <div class="ipo-mini-bar">
               <div id="hud-ipo-fill" class="ipo-mini-fill" style="width: 1%"></div>
@@ -89,7 +89,7 @@
         </div>
         <div class="boss-banner-right">
           <span id="boss-reward" class="boss-reward">Bounty: $1,000</span>
-          <span id="boss-timer" class="boss-timer">22s</span>
+          <span id="boss-timer" class="boss-timer">24s</span>
         </div>
       </div>
 
@@ -99,14 +99,14 @@
             <canvas id="network-canvas"></canvas>
 
             <div id="mode-pill" class="mode-pill mode-zap" role="status" aria-live="polite">
-              <span id="mode-pill-text">⚡ ZAP MODE — Click red threats</span>
+              <span id="mode-pill-text">⚡ ZAP MODE — Click hostile packets</span>
               <button id="btn-cancel-deploy" class="mode-cancel-btn" hidden>Esc</button>
             </div>
 
             <div id="status-ticker" class="status-ticker">
               <span class="ticker-dot"></span>
               <span id="status-ticker-text" class="ticker-text">
-                Click red threats to zap for instant bounty cash · Press 1–5 to deploy turrets (Shift to multi-place)
+                Click hostile packets to drop · Press 1–7 to deploy network appliances (Shift to multi-place)
               </span>
               <button id="btn-dismiss-ticker" class="ticker-close" title="Dismiss tip" aria-label="Dismiss tip">
                 ×
@@ -120,20 +120,24 @@
 
           <footer class="arsenal-bar">
             <div class="arsenal-label">
-              <strong>DEFENSE INFRASTRUCTURE</strong>
-              <span>1–5 Deploy · Shift+Click Multi-Place · Esc Cancel · Space Pause · F Speed · C Clients</span>
+              <strong>NETWORK DEFENSE APPLIANCES</strong>
+              <span>
+                1–7 Deploy · Shift Multi-Place · Esc Cancel · Space Pause · F Speed · C Clients · Built by Steve (<a href="https://github.com/thesamuraisteve" target="_blank" rel="noopener noreferrer" class="credit-link">@thesamuraisteve</a>)
+              </span>
             </div>
             <div id="tower-dock" class="tower-dock"></div>
-            <span style="opacity:0.8;margin-left:8px;">&middot; Built by Steve (<a href="https://github.com/thesamuraisteve" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;text-underline-offset:3px;">@thesamuraisteve</a>)</span>
-</footer>
+          </footer>
         </section>
 
         <aside class="command-panel">
           <nav class="panel-tabs">
-            <button class="tab-btn active" data-tab="contracts">Contracts</button>
+            <button class="tab-btn active" data-tab="contracts">Clients</button>
             <button class="tab-btn" data-tab="staff">Staff</button>
-            <button class="tab-btn" data-tab="tech">R&amp;D Tech</button>
-            <button class="tab-btn" data-tab="ipo">IPO / Scale</button>
+            <button class="tab-btn" data-tab="tech">Tech</button>
+            <button class="tab-btn" data-tab="company">
+              Company<span id="company-alert-dot" class="tab-alert-dot" hidden></span>
+            </button>
+            <button class="tab-btn" data-tab="ipo">IPO</button>
           </nav>
           <div id="panel-body" class="panel-body"></div>
         </aside>
@@ -144,8 +148,8 @@
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="market-modal-title">
         <div class="modal-header">
           <div>
-            <h2 id="market-modal-title">Client Contract Market</h2>
-            <p class="modal-sub">Expand your live fiber topology, multiply SLA retainers, and unlock enterprise tiers.</p>
+            <h2 id="market-modal-title">Enterprise Client SLA Market</h2>
+            <p class="modal-sub">Expand your live VLAN topology, unlock compliance-gated clients, and scale recurring retainers.</p>
           </div>
           <button id="btn-close-market" class="ctrl-btn">Close [Esc]</button>
         </div>

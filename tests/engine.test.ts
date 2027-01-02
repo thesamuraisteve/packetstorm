@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRACT_DEFS } from '../src/config';
+import { CONTRACT_DEFS, MAX_TOWER_LEVEL } from '../src/config';
 import { calculateValuation, getIpoThreshold } from '../src/economy';
 import { GameEngine } from '../src/engine';
 
 describe('GameEngine Simulation', () => {
-  it('places, upgrades, and sells towers while respecting spacing and playfield bounds', () => {
+  it('places, upgrades up to Lv.5, and sells appliances while respecting spacing and bounds', () => {
     const engine = new GameEngine({}, () => 0.5);
-    engine.state.cash = 2000;
+    engine.state.cash = 50_000;
 
     // Out of bounds rejected
     expect(engine.placeTower('firewall', { x: 20, y: 20 }).ok).toBe(false);
@@ -19,12 +19,15 @@ describe('GameEngine Simulation', () => {
     // Overlapping placement rejected
     expect(engine.placeTower('ids', { x: 310, y: 255 }).ok).toBe(false);
 
-    // Upgrade increments level
+    // Upgrade increments smoothly up to MAX_TOWER_LEVEL (5) then stops
     const id = placed.tower!.id;
-    expect(engine.upgradeTower(id).ok).toBe(true);
-    expect(engine.state.towers[0]?.level).toBe(2);
+    for (let lvl = 2; lvl <= MAX_TOWER_LEVEL; lvl += 1) {
+      expect(engine.upgradeTower(id).ok).toBe(true);
+      expect(engine.state.towers[0]?.level).toBe(lvl);
+    }
+    expect(engine.upgradeTower(id).ok).toBe(false);
 
-    // Sell refunds cash and removes tower
+    // Sell refunds cash and removes appliance
     const cashBeforeSell = engine.state.cash;
     const sold = engine.sellTower(id);
     expect(sold.ok).toBe(true);
@@ -32,10 +35,11 @@ describe('GameEngine Simulation', () => {
     expect(engine.state.towers).toHaveLength(0);
   });
 
-  it('manual zap damages/neutralizes Wave-1 DDoS in one hit and builds combo', () => {
+  it('manual zap neutralizes Wave-1 DDoS in one hit, builds combo, and writes to NetFlow syslog', () => {
     const engine = new GameEngine({}, () => 0.5);
     const threat = engine.spawnThreatPacket('ddos', 'local_cafe');
     const cashBefore = engine.state.cash;
+    const syslogBefore = engine.state.syslog.length;
 
     const hit = engine.manualZapAt({ ...threat.pos });
     expect(hit.hit).toBe(true);
@@ -44,6 +48,8 @@ describe('GameEngine Simulation', () => {
     expect(engine.state.stats.manualZaps).toBe(1);
     expect(engine.state.stats.threatsBlocked).toBe(1);
     expect(engine.state.cash).toBeGreaterThan(cashBefore);
+    expect(engine.state.syslog.length).toBeGreaterThan(syslogBefore);
+    expect(engine.state.syslog.at(-1)?.message).toContain('SYN-FLOOD');
   });
 
   it('firewall targets threats, IDS reveals stealth zero-days, and WAF applies AoE damage', () => {
@@ -79,6 +85,39 @@ describe('GameEngine Simulation', () => {
     expect(waf.totalDamage).toBeGreaterThan(0);
   });
 
+  it('BGP Anycast Scrubbing Node heavily slows, diverts/rolls back, and deals bonus damage to DDoS floods', () => {
+    const engine = new GameEngine({}, () => 0.5);
+    engine.state.cash = 5000;
+    const bgp = engine.placeTower('bgp_scrubber', { x: 340, y: 240 }).tower!;
+    const ddos = engine.spawnThreatPacket('ddos', 'local_cafe');
+    ddos.segmentProgress = 0.5;
+    ddos.pos = { x: 340, y: 260 };
+    ddos.hp = 250;
+
+    engine.step(0.05);
+    expect(ddos.slowFactor).toBeGreaterThanOrEqual(0.55);
+    expect(ddos.slowTimer).toBeGreaterThan(2.5);
+    expect(ddos.segmentProgress).toBeLessThan(0.5);
+    expect(bgp.totalDamage).toBeGreaterThan(40); // 1.8x bonus vs DDoS
+  });
+
+  it('SIEM/SOAR Orchestrator reveals stealth threats, passively generates IOC, and buffs nearby fire rate', () => {
+    const engine = new GameEngine({}, () => 0.5);
+    engine.state.cash = 5000;
+    const siem = engine.placeTower('siem_soar', { x: 360, y: 260 }).tower!;
+    expect(siem.type).toBe('siem_soar');
+
+    const stealth = engine.spawnThreatPacket('zeroday', 'local_cafe');
+    stealth.pos = { x: 380, y: 270 };
+    stealth.hp = 300;
+    expect(stealth.revealed).toBe(false);
+
+    const intelBefore = engine.state.intelPoints;
+    engine.step(0.1);
+    expect(stealth.revealed).toBe(true);
+    expect(engine.state.intelPoints).toBeGreaterThan(intelBefore);
+  });
+
   it('honeypot diverts threats and harvests threat-intel cash bonuses', () => {
     const engine = new GameEngine({}, () => 0.5);
     engine.state.cash = 2000;
@@ -100,7 +139,7 @@ describe('GameEngine Simulation', () => {
     const server = engine.state.nodes.find((n) => n.id === 'srv-local_cafe')!;
     server.shield = 20;
 
-    engine.placeTower('quantum', { x: 780, y: 300 });
+    engine.placeTower('quantum', { x: 780, y: 250 });
     engine.step(0.1);
     expect(server.shield).toBeGreaterThan(20);
   });
@@ -116,16 +155,29 @@ describe('GameEngine Simulation', () => {
     const fintechServer = engine.state.nodes.find((n) => n.id === 'srv-fintech_startup');
     expect(fintechServer?.active).toBe(true);
 
-    expect(engine.unlockTech('zero_day_sigs').ok).toBe(true);
-    expect(engine.state.unlockedTech).toContain('zero_day_sigs');
+    expect(engine.unlockTech('ebpf_xdp').ok).toBe(true);
+    expect(engine.state.unlockedTech).toContain('ebpf_xdp');
   });
 
-  it('resolves boss crisis survival with massive bounty and supports IPO prestige reset', () => {
+  it('triggers and resolves Live Cyber Incident events with SOC 2 Audit compliance bonus', () => {
+    const engine = new GameEngine({}, () => 0.5);
+    engine.state.slaUptime = 98;
+    engine.triggerCyberIncident('soc2_audit_bonus');
+    expect(engine.state.cyberIncident?.active).toBe(true);
+
+    const cashBefore = engine.state.cash;
+    engine.state.cyberIncident!.timeRemaining = 0.05;
+    engine.step(0.1);
+    expect(engine.state.cyberIncident).toBeNull();
+    expect(engine.state.stats.incidentsCompleted).toBe(1);
+    expect(engine.state.cash).toBeGreaterThan(cashBefore + 300);
+  });
+
+  it('resolves boss crisis survival with bounty and supports IPO prestige reset', () => {
     const engine = new GameEngine({}, () => 0.5);
     engine.triggerBossEvent('botnet_ddos');
     expect(engine.state.bossEvent?.active).toBe(true);
 
-    // Fast-forward to end of crisis with high SLA
     engine.state.bossEvent!.timeRemaining = 0.05;
     const cashBefore = engine.state.cash;
     engine.step(0.1);
@@ -141,7 +193,7 @@ describe('GameEngine Simulation', () => {
     const ipo = engine.triggerIpoPrestige();
     expect(ipo.ok).toBe(true);
     expect(engine.state.prestigeCount).toBe(1);
-    expect(engine.state.prestigeMultiplier).toBeGreaterThan(1.7);
+    expect(engine.state.prestigeMultiplier).toBeGreaterThan(2.0);
     expect(engine.state.activeContracts).toEqual(['local_cafe']);
     expect(CONTRACT_DEFS.local_cafe.retainerPerSec).toBeGreaterThan(0);
   });
@@ -167,14 +219,12 @@ describe('GameEngine Simulation', () => {
     expect(activeLinks.length).toBeGreaterThanOrEqual(4);
     expect(engine.state.packets.length).toBeGreaterThanOrEqual(2);
 
-    // Even if wave >= 3 and bossCooldown reaches 0 early, auto-crisis waits for 45s grace window
     engine.state.wave = 3;
     engine.state.bossCooldown = 0.01;
     engine.state.stats.elapsedSeconds = 10;
     engine.step(0.05);
     expect(engine.state.bossEvent).toBeNull();
 
-    // Once past the 45s grace window, auto-crisis can trigger normally
     engine.state.stats.elapsedSeconds = 46;
     engine.state.bossCooldown = 0.01;
     engine.step(0.05);

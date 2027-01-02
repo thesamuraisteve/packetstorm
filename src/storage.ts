@@ -1,7 +1,19 @@
-import { CONTRACT_DEFS, STARTING_CASH, TECH_DEFS, TOWER_DEFS } from './config';
+import {
+  COMPLIANCE_CERTS,
+  CONTRACT_DEFS,
+  FUNDING_ROUNDS,
+  HQ_STAGES,
+  MAX_TOWER_LEVEL,
+  STARTING_CASH,
+  TECH_DEFS,
+  TOWER_DEFS,
+} from './config';
 import type {
+  ComplianceCertId,
   ContractId,
+  FundingRoundId,
   GameState,
+  HqStageId,
   SavePayloadV2,
   StaffRole,
   TechId,
@@ -21,6 +33,19 @@ export interface StorageLike {
 const VALID_CONTRACTS = new Set<string>(Object.keys(CONTRACT_DEFS));
 const VALID_TOWERS = new Set<string>(Object.keys(TOWER_DEFS));
 const VALID_TECHS = new Set<string>(Object.keys(TECH_DEFS));
+const VALID_HQ = new Set<string>(Object.keys(HQ_STAGES));
+const VALID_ROUNDS = new Set<string>(Object.keys(FUNDING_ROUNDS));
+const VALID_CERTS = new Set<string>(Object.keys(COMPLIANCE_CERTS));
+
+// Backward compatibility mapping from v1/v2 legacy tech IDs to v3 real-world R&D tree
+const LEGACY_TECH_MAP: Record<string, TechId> = {
+  zero_day_sigs: 'ebpf_xdp',
+  threat_intel_share: 'global_ti_exchange',
+  bgp_anycast: 'bgp_flowspec',
+  ai_auto_triage: 'soar_playbooks',
+  multi_region_failover: 'dual_isp_failover',
+  quantum_encryption: 'iso27001_trust',
+};
 
 function clampNumber(val: unknown, fallback: number, min: number, max: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
@@ -41,6 +66,10 @@ export function serializeGameState(state: GameState, muted: boolean): SavePayloa
     prestigeCount: state.prestigeCount,
     prestigeMultiplier: state.prestigeMultiplier,
     regionsUnlocked: state.regionsUnlocked,
+    hqStage: state.hqStage,
+    founderEquity: Math.round(state.founderEquity * 100) / 100,
+    fundingRoundsRaised: [...state.fundingRoundsRaised],
+    complianceCerts: [...state.complianceCerts],
     activeContracts: [...state.activeContracts],
     towers: state.towers.map((t) => ({
       id: t.id,
@@ -74,9 +103,16 @@ export function migrateAndValidateSave(raw: unknown): SavePayloadV2 | null {
   }
 
   const rawTech = Array.isArray(obj.unlockedTech) ? obj.unlockedTech : [];
-  const unlockedTech = Array.from(
-    new Set(rawTech.filter((t): t is TechId => typeof t === 'string' && VALID_TECHS.has(t)))
-  );
+  const mappedTech: TechId[] = [];
+  for (const item of rawTech) {
+    if (typeof item !== 'string') continue;
+    if (VALID_TECHS.has(item)) {
+      mappedTech.push(item as TechId);
+    } else if (LEGACY_TECH_MAP[item]) {
+      mappedTech.push(LEGACY_TECH_MAP[item]!);
+    }
+  }
+  const unlockedTech = Array.from(new Set(mappedTech));
 
   const rawStaff = (obj.staff && typeof obj.staff === 'object' ? obj.staff : {}) as Record<
     string,
@@ -85,8 +121,12 @@ export function migrateAndValidateSave(raw: unknown): SavePayloadV2 | null {
   const staff: Record<StaffRole, number> = {
     soc_analyst: Math.floor(clampNumber(rawStaff.soc_analyst, 0, 0, 12)),
     incident_responder: Math.floor(clampNumber(rawStaff.incident_responder, 0, 0, 10)),
-    sales_engineer: Math.floor(clampNumber(rawStaff.sales_engineer, 0, 0, 12)),
-    threat_researcher: Math.floor(clampNumber(rawStaff.threat_researcher, 0, 0, 10)),
+    malware_engineer: Math.floor(clampNumber(rawStaff.malware_engineer, 0, 0, 10)),
+    threat_hunter: Math.floor(
+      clampNumber(rawStaff.threat_hunter ?? rawStaff.threat_researcher, 0, 0, 10)
+    ),
+    network_architect: Math.floor(clampNumber(rawStaff.network_architect, 0, 0, 8)),
+    ciso: Math.floor(clampNumber(rawStaff.ciso ?? rawStaff.sales_engineer, 0, 0, 8)),
   };
 
   const rawTowers = Array.isArray(obj.towers) ? obj.towers : [];
@@ -103,7 +143,7 @@ export function migrateAndValidateSave(raw: unknown): SavePayloadV2 | null {
       id: Math.floor(clampNumber(t.id, fallbackId++, 1, 1_000_000)),
       type: t.type as TowerType,
       pos: { x, y },
-      level: Math.floor(clampNumber(t.level, 1, 1, 10)),
+      level: Math.floor(clampNumber(t.level, 1, 1, MAX_TOWER_LEVEL)),
       totalDamage: clampNumber(t.totalDamage, 0, 0, 1e12),
       kills: Math.floor(clampNumber(t.kills, 0, 0, 1e9)),
       cashGenerated: clampNumber(t.cashGenerated, 0, 0, 1e12),
@@ -115,11 +155,29 @@ export function migrateAndValidateSave(raw: unknown): SavePayloadV2 | null {
     unknown
   >;
 
-  // Version 1 -> Version 2 migration: add intelPoints, regionsUnlocked, prestige defaults
   const intelPoints =
     version === 1
       ? Math.max(0, Math.round(clampNumber(rawStats.threatsBlocked, 0, 0, 1e9) * 0.2))
       : clampNumber(obj.intelPoints, 0, 0, 1e9);
+
+  const hqStage: HqStageId =
+    typeof obj.hqStage === 'string' && VALID_HQ.has(obj.hqStage)
+      ? (obj.hqStage as HqStageId)
+      : 'garage_desk';
+
+  const rawRounds = Array.isArray(obj.fundingRoundsRaised) ? obj.fundingRoundsRaised : [];
+  const fundingRoundsRaised = Array.from(
+    new Set(
+      rawRounds.filter((r): r is FundingRoundId => typeof r === 'string' && VALID_ROUNDS.has(r))
+    )
+  );
+
+  const rawCerts = Array.isArray(obj.complianceCerts) ? obj.complianceCerts : [];
+  const complianceCerts = Array.from(
+    new Set(
+      rawCerts.filter((c): c is ComplianceCertId => typeof c === 'string' && VALID_CERTS.has(c))
+    )
+  );
 
   return {
     version: 2,
@@ -130,10 +188,14 @@ export function migrateAndValidateSave(raw: unknown): SavePayloadV2 | null {
     slaUptime: clampNumber(obj.slaUptime, 100, 5, 100),
     wave: Math.floor(clampNumber(obj.wave, 1, 1, 9999)),
     waveTimer: clampNumber(obj.waveTimer, 0, 0, 120),
-    bossCooldown: clampNumber(obj.bossCooldown, 55, 5, 300),
+    bossCooldown: clampNumber(obj.bossCooldown, 65, 5, 300),
     prestigeCount: Math.floor(clampNumber(obj.prestigeCount, 0, 0, 999)),
     prestigeMultiplier: clampNumber(obj.prestigeMultiplier, 1, 1, 1000),
     regionsUnlocked: Math.floor(clampNumber(obj.regionsUnlocked, 1, 1, 10)),
+    hqStage,
+    founderEquity: clampNumber(obj.founderEquity, 100, 20, 100),
+    fundingRoundsRaised,
+    complianceCerts,
     activeContracts,
     towers,
     staff,
@@ -145,6 +207,7 @@ export function migrateAndValidateSave(raw: unknown): SavePayloadV2 | null {
       packetsDelivered: Math.floor(clampNumber(rawStats.packetsDelivered, 0, 0, 1e9)),
       breaches: Math.floor(clampNumber(rawStats.breaches, 0, 0, 1e9)),
       bossesSurvived: Math.floor(clampNumber(rawStats.bossesSurvived, 0, 0, 1e9)),
+      incidentsCompleted: Math.floor(clampNumber(rawStats.incidentsCompleted, 0, 0, 1e9)),
       peakIncomePerSec: clampNumber(rawStats.peakIncomePerSec, 0, 0, 1e12),
       elapsedSeconds: clampNumber(rawStats.elapsedSeconds, 0, 0, 1e12),
     },
